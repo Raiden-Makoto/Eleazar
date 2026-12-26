@@ -5,4 +5,4 @@ Eleazar is a fictional chronic illness from Sumeru (*Genshin Impact*). It is a m
 A real-world equivalent would be an environmentally triggered lipid-storage and fibrosis disorder—driven by a defective metabolic enzyme (like ALDH3A2 or PHYH) whose accumulating toxic byproduct simultaneously cross-links skin into dark scales, activates FBN1/TGF-β tissue hardening, and strips the myelin off peripheral nerves.
 
 ## About
-TXGNN
+TXGNN - Implemented in mlx.nn
