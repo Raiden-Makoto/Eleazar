@@ -1,0 +1,13 @@
+certifi==2026.11.20
+charset-normalizer==3.5.3
+fsspec==2026.9.0
+idna==3.22
+mlx==0.33.0
+mlx-data==0.2.0
+mlx-graphs==0.9.0
+mlx-metal==0.33.0
+mlx_cluster==0.1.6
+numpy==2.4.6
+requests==2.34.2
+tqdm==4.70.2
+urllib3==2.8.1
