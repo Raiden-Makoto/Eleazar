@@ -22,6 +22,7 @@ _DISEASE_AREA_NAME2ID: dict[str, str] = {
 }
 
 _REQUIRED_COLUMNS = ("x_type", "x_id", "relation", "y_type", "y_id")
+_DD_RELATIONS = frozenset({"indication", "contraindication", "off-label use"})
 
 
 def _read_kg_csv(csv_path: Path) -> tuple[dict[str, np.ndarray], bool]:
@@ -122,20 +123,32 @@ def preprocess_kg(
     print("Iterating over relations...")
     for rel in tqdm(sorted(rel_to_indices.keys())):
         indices = rel_to_indices[rel]
-        if "_" in rel and rel.split("_")[0] == rel.split("_")[1]:
+        is_homogeneous = table["x_type"][indices[0]] == table["y_type"][indices[0]]
+        if is_homogeneous:
             seen_pairs: set[tuple[str, str]] = set()
             for idx in indices:
-                a = str(table["x_id"][idx])
-                b = str(table["y_id"][idx])
+                a = convert2str(table["x_id"][idx])
+                b = convert2str(table["y_id"][idx])
                 pair = (a, b) if a <= b else (b, a)
                 if pair not in seen_pairs:
                     seen_pairs.add(pair)
                     keep_indices.append(idx)
         else:
-            target_x_type = table["x_type"][indices[0]]
+            if rel in _DD_RELATIONS and any(
+                table["x_type"][idx] == "drug" for idx in indices
+            ):
+                target_x_type = "drug"
+            else:
+                target_x_type = table["x_type"][indices[0]]
+            seen_directed: set[tuple[str, str]] = set()
             for idx in indices:
                 if table["x_type"][idx] == target_x_type:
-                    keep_indices.append(idx)
+                    a = convert2str(table["x_id"][idx])
+                    b = convert2str(table["y_id"][idx])
+                    pair = (a, b)
+                    if pair not in seen_directed:
+                        seen_directed.add(pair)
+                        keep_indices.append(idx)
 
     keep_indices.sort()
     keep_arr = np.asarray(keep_indices, dtype=np.int64)
