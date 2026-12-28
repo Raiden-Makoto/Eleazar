@@ -8,7 +8,7 @@ EdgeType = tuple[str, str, str]
 KGTable = dict[str, np.ndarray]
 
 
-def create_dgl_graph(kg_train: KGTable, kg_all: KGTable) -> HeteroGraphData:
+def create_hetero_graph(kg_train: KGTable, kg_all: KGTable) -> HeteroGraphData:
     edge_index_dict: dict[EdgeType, mx.array] = {}
     unique_triples = list(
         dict.fromkeys(

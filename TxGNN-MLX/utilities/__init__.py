@@ -3,7 +3,7 @@ from .FullGraphNegativeSampler import FullGraphNegativeSampler
 from .MinibatchNegativeSampler import MinibatchNegativeSampler
 from .Squeezer import Squeezer
 from .convert2str import convert2str
-from .create_dgl_graph import create_dgl_graph
+from .create_hetero_graph import create_hetero_graph
 from .create_split import create_split
 from .data_download_wrapper import data_download_wrapper, dataverse_download
 from .disable_all_gradients import disable_all_gradients
@@ -21,7 +21,7 @@ __all__ = [
     "Squeezer",
     "convert2str",
     "cosine_similarity",
-    "create_dgl_graph",
+    "create_hetero_graph",
     "create_split",
     "data_download_wrapper",
     "dataverse_download",
