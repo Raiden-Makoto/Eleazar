@@ -11,7 +11,8 @@ def initialize_node_embedding(g: HeteroGraphData, n_inp: int) -> HeteroGraphData
 
     init_fn = nn.init.glorot_uniform(dtype=mx.float32)
     node_features_dict: dict[str, mx.array] = {}
-    for ntype, count in g.num_nodes.items():
+    for ntype in sorted(g.num_nodes.keys()):
+        count = g.num_nodes[ntype]
         node_features_dict[ntype] = init_fn(mx.zeros((count, n_inp), dtype=mx.float32))
 
     g.node_features_dict = node_features_dict
