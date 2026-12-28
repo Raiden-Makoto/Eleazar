@@ -38,13 +38,6 @@ ELEAZAR_PHENOTYPES: tuple[str, ...] = (
     "Fatigue",
 )
 
-ELEAZAR_DISEASES: tuple[str, ...] = (
-    "ichthyosis",
-    "hereditary peripheral neuropathy",
-    "systemic sclerosis",
-    "inborn error of lipid metabolism",
-)
-
 ELEAZAR_NAME_ALIASES: dict[tuple[str, str], str] = {
     ("gene/protein", "ctgf"): "CCN2",
     ("effect/phenotype", "ichthyosis"): "Generalized ichthyosis",
@@ -72,13 +65,11 @@ def _resolve_single(
 
 def resolve_eleazar_edges(
     name_to_id_by_type: dict[str, dict[str, tuple[str, str]]],
-    include_disease_disease: bool = False,
 ) -> tuple[list[tuple[str, str, str, str, str]], dict[str, list[dict[str, str]]]]:
     edges: list[tuple[str, str, str, str, str]] = []
     resolved: dict[str, list[dict[str, str]]] = {
         "disease_protein": [],
         "disease_phenotype_positive": [],
-        "disease_disease": [],
     }
 
     for gene in ELEAZAR_GENES:
@@ -96,18 +87,5 @@ def resolve_eleazar_edges(
         resolved["disease_phenotype_positive"].append(
             {"query": pheno, "node_id": nid, "canonical_name": canon_name}
         )
-
-    if include_disease_disease:
-        for disease in ELEAZAR_DISEASES:
-            nid, canon_name = _resolve_single(name_to_id_by_type, "disease", disease)
-            a, b = (
-                (ELEAZAR_NODE_ID, nid)
-                if ELEAZAR_NODE_ID <= nid
-                else (nid, ELEAZAR_NODE_ID)
-            )
-            edges.append((ELEAZAR_NODE_TYPE, a, "disease_disease", ELEAZAR_NODE_TYPE, b))
-            resolved["disease_disease"].append(
-                {"query": disease, "node_id": nid, "canonical_name": canon_name}
-            )
 
     return edges, resolved

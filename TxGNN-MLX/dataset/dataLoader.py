@@ -206,7 +206,6 @@ class DataLoader:
         seed: int = 42,
         val_frac: float = 0.05,
         feature_dim: int = 100,
-        include_disease_disease: bool = False,
         force_rebuild: bool = False,
     ) -> tuple[HeteroGraphData, dict[EdgeType, mx.array], dict[str, Any]]:
         if not (0.0 < val_frac < 1.0):
@@ -214,12 +213,7 @@ class DataLoader:
         if isinstance(feature_dim, bool) or feature_dim <= 0:
             raise ValueError(f"feature_dim must be a positive int, got {feature_dim}")
 
-        folder_name = (
-            f"eleazar_95_5_seed{seed}_dd"
-            if include_disease_disease
-            else f"eleazar_95_5_seed{seed}"
-        )
-        cache_dir = self.data_dir / folder_name
+        cache_dir = self.data_dir / f"eleazar_95_5_seed{seed}"
         mappings_path = cache_dir / "mappings.json"
         train_path = cache_dir / "train_edges.safetensors"
         val_path = cache_dir / "val_edges.safetensors"
@@ -326,9 +320,7 @@ class DataLoader:
 
         # Inject Eleazar (zero drug edges, pinned to train)
         print("Resolving and injecting Eleazar node...")
-        eleazar_edges, eleazar_resolved = resolve_eleazar_edges(
-            name_to_id, include_disease_disease=include_disease_disease
-        )
+        eleazar_edges, eleazar_resolved = resolve_eleazar_edges(name_to_id)
         id2name.setdefault(ELEAZAR_NODE_TYPE, {})[ELEAZAR_NODE_ID] = ELEAZAR_NAME
         node_ids_by_type.setdefault(ELEAZAR_NODE_TYPE, set()).add(ELEAZAR_NODE_ID)
 
@@ -421,7 +413,6 @@ class DataLoader:
                 "node_type": ELEAZAR_NODE_TYPE,
                 "name": ELEAZAR_NAME,
                 "disease_idx": id2idx[ELEAZAR_NODE_TYPE][ELEAZAR_NODE_ID],
-                "include_disease_disease": include_disease_disease,
                 "resolved_edges": eleazar_resolved,
             },
         }
