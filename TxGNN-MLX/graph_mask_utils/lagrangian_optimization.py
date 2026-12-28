@@ -5,10 +5,7 @@ import mlx.nn as nn # type: ignore
 import mlx.optimizers as optim # type: ignore
 from mlx.utils import tree_map # type: ignore
 
-try:
-    from ..utilities.CenteredRMSprop import CenteredRMSprop
-except ImportError:
-    from utilities.CenteredRMSprop import CenteredRMSprop
+from utilities.CenteredRMSprop import CenteredRMSprop
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/lagrangian_optimization.py
 
