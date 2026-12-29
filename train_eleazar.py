@@ -59,6 +59,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--train-print-per-n", type=int, default=25)
     parser.add_argument("--valid-per-n", type=int, default=25)
     parser.add_argument("--top-k", type=int, default=25)
+    parser.add_argument("--memory-limit-gb", type=float, default=12.0)
+    parser.add_argument("--cache-limit-gb", type=float, default=2.0)
     return parser.parse_args()
 
 
@@ -93,12 +95,15 @@ def main() -> None:
         seed=args.seed,
         log_path=output_dir / "train_log.jsonl",
         verbose=True,
+        memory_limit_gb=args.memory_limit_gb,
+        cache_limit_gb=args.cache_limit_gb,
     )
     tx.logger.banner(
         "Eleazar Zero-Shot TxGNN-MLX",
         f"nodes={sum(train_graph.num_nodes.values()):,} | "
         f"train_edges={sum(train_graph.num_edges.values()):,} | "
-        f"sim={args.sim_measure} | agg={args.agg_measure}",
+        f"sim={args.sim_measure} | agg={args.agg_measure} | "
+        f"mem_cap={mx.get_memory_limit() / (1024**3):.1f} GB",
     )
 
     tx.model_initialize(

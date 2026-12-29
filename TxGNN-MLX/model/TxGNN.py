@@ -241,11 +241,30 @@ class TxGNN:
         seed: int = 0,
         log_path: str | Path | None = None,
         verbose: bool = True,
+        memory_limit_gb: float | None = 12.0,
+        cache_limit_gb: float | None = 2.0,
     ) -> None:
         if data.G is None:
             raise ValueError(
                 "data.G is None; call prepare_eleazar_dataset() or prepare_split() first."
             )
+        if memory_limit_gb is not None and (
+            isinstance(memory_limit_gb, bool) or memory_limit_gb <= 0.0
+        ):
+            raise ValueError(
+                f"memory_limit_gb must be > 0 or None, got {memory_limit_gb}"
+            )
+        if cache_limit_gb is not None and (
+            isinstance(cache_limit_gb, bool) or cache_limit_gb <= 0.0
+        ):
+            raise ValueError(
+                f"cache_limit_gb must be > 0 or None, got {cache_limit_gb}"
+            )
+
+        if memory_limit_gb is not None:
+            mx.set_memory_limit(int(memory_limit_gb * (1024**3)))
+        if cache_limit_gb is not None:
+            mx.set_cache_limit(int(cache_limit_gb * (1024**3)))
 
         mx.random.seed(seed)
         self.seed = seed
@@ -570,6 +589,7 @@ class TxGNN:
         best_clone = self._build_model(config)
         _load_weight_snapshot(best_clone, _snapshot_weights(model))
         self.best_model = best_clone
+        mx.clear_cache()
 
     def finetune(
         self,
@@ -842,6 +862,7 @@ class TxGNN:
                     with open(save_path, "wb") as f:
                         pickle.dump(log_dict, f)
 
+        mx.clear_cache()
         return summary
 
     def save_model(self, path: str | Path) -> Path:
@@ -1248,6 +1269,7 @@ class TxGNN:
             assert isinstance(result, tuple)
             _, metrics = result
 
+        mx.clear_cache()
         return metrics
 
     def save_graphmask_model(self, path: str | Path) -> Path:
