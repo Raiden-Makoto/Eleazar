@@ -12,7 +12,7 @@ import numpy as np  # type: ignore
 from dataset.DataLoader import DataLoader
 from graph_mask_utils import LagrangianOptimization, MovingAverage
 from layers import HeteroRGCN
-from mlx.utils import tree_flatten  # type: ignore
+from mlx.utils import tree_flatten, tree_unflatten  # type: ignore
 from mlx_graphs.data import HeteroGraphData  # type: ignore
 from utilities import (
     FullGraphNegativeSampler,
@@ -105,8 +105,8 @@ def _load_weight_snapshot(model: nn.Module, snapshot: dict[str, mx.array]) -> No
 
 
 def _snapshot_gate_list(
-    gate_list: list[dict[str, mx.array]],
-) -> list[dict[str, mx.array]]:
+    gate_list: list[dict[EdgeType, mx.array]],
+) -> list[dict[EdgeType, mx.array]]:
     snaps = [{k: mx.array(v) for k, v in layer.items()} for layer in gate_list]
     arrays = [v for layer in snaps for v in layer.values()]
     if arrays:
@@ -1189,7 +1189,7 @@ class TxGNN:
 
         for layer in reversed(range(gm.count_layers())):
             gm.enable_layer(layer)
-            optimizer.init(gm.trainable_parameters())
+            optimizer.init(tree_unflatten(tree_flatten(gm.trainable_parameters())))
 
             with self.logger.progress() as progress:
                 task_id = progress.add_task(
@@ -1591,7 +1591,7 @@ class TxGNN:
         norm_rel = _normalize_relation(rel_raw)
 
         whole_graph, _ = self.retrieve_gates_scores_penalties(norm_rel, no_base=no_base)
-        scores: list[dict[str, mx.array]] = whole_graph["scores"]
+        scores: list[dict[EdgeType, mx.array]] = whole_graph["scores"]
 
         idx2id_all, id2name_all = self._resolve_node_lookup_maps()
 
@@ -1623,8 +1623,8 @@ class TxGNN:
                     continue
                 src_np = np.asarray(edge_index[0], dtype=np.int64)
                 dst_np = np.asarray(edge_index[1], dtype=np.int64)
-                l1_np = np.asarray(scores[0][rel], dtype=np.float32).reshape(-1)
-                l2_np = np.asarray(scores[1][rel], dtype=np.float32).reshape(-1)
+                l1_np = np.asarray(scores[0][etype], dtype=np.float32).reshape(-1)
+                l2_np = np.asarray(scores[1][etype], dtype=np.float32).reshape(-1)
                 src_idx2id = idx2id_all.get(src_t, {})
                 dst_idx2id = idx2id_all.get(dst_t, {})
                 src_id2name = id2name_all.get(src_t, {})

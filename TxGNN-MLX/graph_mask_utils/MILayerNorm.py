@@ -79,3 +79,24 @@ class MultipleInputLayerNorm(nn.Module):
             norm = self.layer_norms[component]
             output = output + norm(transform(input_tensors[component]))
         return output / self.components
+
+    def call_indexed(
+        self,
+        node_tensors: Sequence[mx.array],
+        indices: Sequence[mx.array],
+    ) -> mx.array:
+        if len(node_tensors) != self.components:
+            raise ValueError(
+                f"Expected {self.components} node tensors, got {len(node_tensors)}"
+            )
+        if len(indices) != self.components:
+            raise ValueError(
+                f"Expected {self.components} index arrays, got {len(indices)}"
+            )
+        output = self.full_bias
+        for component in range(self.components):
+            proj = self.layer_norms[component](
+                self.transforms[component](node_tensors[component])
+            )
+            output = output + proj[indices[component]]
+        return output / self.components

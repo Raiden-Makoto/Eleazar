@@ -2,6 +2,7 @@ from collections.abc import Sequence
 
 import mlx.core as mx  # type: ignore
 import mlx.nn as nn  # type: ignore
+from graph_mask_utils.MILayerNorm import MultipleInputLayerNorm
 from mlx_graphs.data import HeteroGraphData  # type: ignore
 from mlx_graphs.utils.scatter import scatter  # type: ignore
 
@@ -50,20 +51,20 @@ class HeteroRGCNLayer(nn.Module):
         self._gate: dict[str, list[nn.Module]] | None = None
         self._baseline: dict[str, list[nn.Module]] | None = None
         self._layer: int | None = None
-        self._gate_storage: dict[str, mx.array] = {}
-        self._gate_score_storage: dict[str, mx.array] = {}
-        self._gate_penalty_storage: dict[str, mx.array] = {}
+        self._gate_storage: dict[EdgeType, mx.array] = {}
+        self._gate_score_storage: dict[EdgeType, mx.array] = {}
+        self._gate_penalty_storage: dict[EdgeType, mx.array] = {}
 
     @property
-    def gate_storage(self) -> dict[str, mx.array]:
+    def gate_storage(self) -> dict[EdgeType, mx.array]:
         return self._gate_storage
 
     @property
-    def gate_score_storage(self) -> dict[str, mx.array]:
+    def gate_score_storage(self) -> dict[EdgeType, mx.array]:
         return self._gate_score_storage
 
     @property
-    def gate_penalty_storage(self) -> dict[str, mx.array]:
+    def gate_penalty_storage(self) -> dict[EdgeType, mx.array]:
         return self._gate_penalty_storage
 
     def add_graphmask_parameter(
@@ -156,33 +157,48 @@ class HeteroRGCNLayer(nn.Module):
                 assert self._baseline is not None
                 assert self._layer is not None
                 dst_key = _resolve_dst_rel(et, wh)
-                dst_h = wh[dst_key][dst]
+                gate_module = self._gate[rel][self._layer]
 
-                gate, penalty, gate_score, penalty_not_sum = self._gate[rel][
-                    self._layer
-                ]([src_h, dst_h])
+                if (
+                    isinstance(gate_module, nn.Sequential)
+                    and len(gate_module.layers) > 0
+                    and isinstance(gate_module.layers[0], MultipleInputLayerNorm)
+                ):
+                    h_gate = gate_module.layers[0].call_indexed(
+                        [wh[(srctype, rel)], wh[dst_key]], [src, dst]
+                    )
+                    for sublayer in gate_module.layers[1:]:
+                        h_gate = sublayer(h_gate)
+                    gate, penalty, gate_score, penalty_not_sum = h_gate
+                else:
+                    dst_h = wh[dst_key][dst]
+                    gate, penalty, gate_score, penalty_not_sum = gate_module(
+                        [src_h, dst_h]
+                    )
+
                 penalties.append(penalty)
                 num_masked = num_masked + mx.sum(
                     mx.stop_gradient(gate).reshape(-1) != 1
                 ).astype(mx.int32)
 
                 gate_col = mx.expand_dims(gate, axis=-1)
-                if no_base:
-                    msg = gate_col * src_h
-                else:
+                h_et = scatter(
+                    gate_col * src_h, dst, out_size=num_nodes[dsttype], aggr="mean"
+                )
+                if not no_base:
                     baseline_vec = self._baseline[rel][self._layer].value
-                    msg = gate_col * src_h + (1.0 - gate_col) * mx.expand_dims(
-                        baseline_vec, axis=0
+                    inv_gate_mean = scatter(
+                        1.0 - gate_col, dst, out_size=num_nodes[dsttype], aggr="mean"
                     )
+                    h_et = h_et + inv_gate_mean * mx.expand_dims(baseline_vec, axis=0)
 
                 if return_gates:
-                    self._gate_storage[rel] = mx.stop_gradient(gate)
-                    self._gate_penalty_storage[rel] = mx.stop_gradient(penalty_not_sum)
-                    self._gate_score_storage[rel] = mx.stop_gradient(gate_score)
+                    self._gate_storage[et] = mx.stop_gradient(gate)
+                    self._gate_penalty_storage[et] = mx.stop_gradient(penalty_not_sum)
+                    self._gate_score_storage[et] = mx.stop_gradient(gate_score)
             else:
-                msg = src_h
+                h_et = scatter(src_h, dst, out_size=num_nodes[dsttype], aggr="mean")
 
-            h_et = scatter(msg, dst, out_size=num_nodes[dsttype], aggr="mean")
             out[dsttype] = out[dsttype] + h_et
 
         if graphmask_mode and penalties:

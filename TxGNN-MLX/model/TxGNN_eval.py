@@ -554,7 +554,12 @@ class TxGNN_Eval:
         top_k: int | None = None,
         exclude_known: bool = False,
         clinical_only: bool = False,
+        sort_by: str = "net_score",
     ) -> list[dict[str, Any]]:
+        if sort_by not in ("net_score", "margin_logit"):
+            raise ValueError(
+                f"sort_by must be 'net_score' or 'margin_logit', got {sort_by!r}."
+            )
         num_diseases = self.G.num_nodes["disease"]
         if not (0 <= disease_idx < num_diseases):
             raise ValueError(
@@ -581,7 +586,10 @@ class TxGNN_Eval:
             )
         clinical_drugs = self._clinical_drug_indices() if clinical_only else set()
 
-        order = np.argsort(-margin_logits, kind="mergesort")
+        if sort_by == "net_score":
+            order = np.lexsort((-margin_logits, -net_scores))
+        else:
+            order = np.argsort(-margin_logits, kind="mergesort")
         results: list[dict[str, Any]] = []
         for drug_idx in order.tolist():
             if drug_idx in excluded:

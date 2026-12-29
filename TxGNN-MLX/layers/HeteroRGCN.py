@@ -341,17 +341,17 @@ class HeteroRGCN(nn.Module):
     def count_layers(self) -> int:
         return 2
 
-    def get_gates(self) -> list[dict[str, mx.array]]:
+    def get_gates(self) -> list[dict[EdgeType, mx.array]]:
         assert isinstance(self.layer1, HeteroRGCNLayer)
         assert isinstance(self.layer2, HeteroRGCNLayer)
         return [self.layer1.gate_storage, self.layer2.gate_storage]
 
-    def get_gates_scores(self) -> list[dict[str, mx.array]]:
+    def get_gates_scores(self) -> list[dict[EdgeType, mx.array]]:
         assert isinstance(self.layer1, HeteroRGCNLayer)
         assert isinstance(self.layer2, HeteroRGCNLayer)
         return [self.layer1.gate_score_storage, self.layer2.gate_score_storage]
 
-    def get_gates_penalties(self) -> list[dict[str, mx.array]]:
+    def get_gates_penalties(self) -> list[dict[EdgeType, mx.array]]:
         assert isinstance(self.layer1, HeteroRGCNLayer)
         assert isinstance(self.layer2, HeteroRGCNLayer)
         return [self.layer1.gate_penalty_storage, self.layer2.gate_penalty_storage]

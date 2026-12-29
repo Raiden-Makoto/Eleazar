@@ -4,7 +4,7 @@ from typing import Any
 import mlx.core as mx  # type: ignore
 import mlx.nn as nn  # type: ignore
 import mlx.optimizers as optim  # type: ignore
-from mlx.utils import tree_map  # type: ignore
+from mlx.utils import tree_flatten, tree_map, tree_unflatten  # type: ignore
 from utilities.CenteredRMSprop import CenteredRMSprop
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/lagrangian_optimization.py
@@ -102,8 +102,9 @@ class LagrangianOptimization:
             loss = f + nn.softplus(alpha) * g
             return loss, f, g
 
+        trainable_params = tree_unflatten(tree_flatten(model.trainable_parameters()))
         result, (model_grads, alpha_grad) = mx.value_and_grad(inner_fn, argnums=(0, 1))(
-            model.trainable_parameters(), self.alpha, *args, **kwargs
+            trainable_params, self.alpha, *args, **kwargs
         )
 
         if self.batch_size_multiplier is not None and self.batch_size_multiplier > 1:
