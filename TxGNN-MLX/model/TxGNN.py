@@ -378,6 +378,7 @@ class TxGNN:
         learning_rate: float = 1e-3,
         batch_size: int | None = 1024,
         train_print_per_n: int = 20,
+        max_steps_per_epoch: int | None = None,
     ) -> None:
         model, config = self._ensure_model()
         if self.no_kg:
@@ -390,6 +391,12 @@ class TxGNN:
             raise ValueError(f"learning_rate must be > 0, got {learning_rate}")
         if batch_size is not None and (isinstance(batch_size, bool) or batch_size < 1):
             raise ValueError(f"batch_size must be >= 1 or None, got {batch_size}")
+        if max_steps_per_epoch is not None and (
+            isinstance(max_steps_per_epoch, bool) or max_steps_per_epoch < 1
+        ):
+            raise ValueError(
+                f"max_steps_per_epoch must be >= 1 or None, got {max_steps_per_epoch}"
+            )
 
         edge_counts = {
             et: int(self.G.edge_index_dict[et].shape[1])
@@ -409,9 +416,14 @@ class TxGNN:
         )
 
         optimizer = optim.AdamW(learning_rate=learning_rate)
-        num_steps_per_epoch = (
-            1 if use_full_graph else (max_edges + batch_size - 1) // batch_size  # type: ignore[operator]
-        )
+        if use_full_graph:
+            num_steps_per_epoch = 1
+        else:
+            assert batch_size is not None
+            num_steps_per_epoch = (max_edges + batch_size - 1) // batch_size
+            if max_steps_per_epoch is not None:
+                num_steps_per_epoch = min(num_steps_per_epoch, max_steps_per_epoch)
+
         self.logger.banner(
             "Pretraining",
             f"{_get_n_params(model):,} params | {n_epoch} epoch(s) | "
@@ -435,15 +447,21 @@ class TxGNN:
                     perms = {
                         et: rng.permutation(cnt) for et, cnt in edge_counts.items()
                     }
-                    num_steps = (max_edges + batch_size - 1) // batch_size
                     batches = []
-                    for s in range(num_steps):
+                    for s in range(num_steps_per_epoch):
                         start = s * batch_size
                         end = start + batch_size
                         eids_dict: dict[EdgeType, mx.array] = {}
                         pos_edges: dict[EdgeType, mx.array] = {}
                         for et, perm in perms.items():
-                            chunk = perm[start:end]
+                            cnt = perm.size
+                            if start < cnt:
+                                chunk = perm[start:end]
+                            elif max_steps_per_epoch is not None:
+                                wrapped = start % cnt
+                                chunk = perm[wrapped : wrapped + min(cnt, batch_size)]
+                            else:
+                                continue
                             if chunk.size == 0:
                                 continue
                             chunk_mx = mx.array(chunk, dtype=mx.int32)
