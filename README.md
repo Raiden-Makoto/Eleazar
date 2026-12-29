@@ -30,16 +30,18 @@ A real-world equivalent would be an environmentally triggered lipid-storage and 
 
 ## Project Structure
 - `TxGNN-MLX/dataset/` — `DataLoader.py` (Zenodo download/extraction, PrimeKG-Plus-RD caching, `complex_disease` / `full_graph` / Eleazar 95/5 splits) and `eleazar.py` (Eleazar target node & entity resolution).
-- `TxGNN-MLX/utilities/` — MLX ports of node embedding init, negative samplers (`FullGraphNegativeSampler`, `MinibatchNegativeSampler`), graph construction, KG preprocessing/splitting, cosine similarity, centered RMSprop optimizer, evaluators (`evaluate_fb`, `evaluate_graphmask`), and helpers.
+- `TxGNN-MLX/utilities/` — MLX ports of node embedding init, negative samplers (`FullGraphNegativeSampler`, `MinibatchNegativeSampler`), graph construction, KG preprocessing/splitting, cosine similarity, centered RMSprop optimizer, evaluators (`evaluate_fb`, `evaluate_graphmask`), `TrainLogger` (`rich` + JSONL local logging), and helpers.
 - `TxGNN-MLX/graph_mask_utils/` — MLX ports of GraphMask components (`HardConcrete`, `SigmoidPenalty`, `LagrangianOptimization`, `MultipleInputLayerNorm`, `MovingAverage`).
-- `TxGNN-MLX/layers/` — *(in progress)*
-- `TxGNN-MLX/model/` — *(in progress)*
+- `TxGNN-MLX/layers/` — `HeteroRGCNLayer.py`, `AttentionHeteroRGCNLayer.py`, `DistMultPredictor.py` (sparse disease-profile prototype aggregation), and `HeteroRGCN.py` (optional trainable node embeddings, dropout, GraphMask hooks).
+- `TxGNN-MLX/model/` — `TxGNN.py` (pretraining, finetuning with DD message-passing dropout and hybrid negative sampling, GraphMask training, `.safetensors` checkpointing, 12 GB MLX memory cap) and `TxGNN_eval.py` (`TxGNN_Eval` disease-centric evaluation, clinical-drug filtering, and `indication − contraindication` margin ranking).
+- `train_eleazar.py` — end-to-end CLI runner for Eleazar zero-shot training, strict zero-shot validation, and drug ranking.
 
 ## Setup
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+pip install rich
 ```
 
 ```python
@@ -50,6 +52,56 @@ from dataset.DataLoader import DataLoader
 
 dl = DataLoader("data", use_rd=True)
 train_graph, val_edges, mappings = dl.prepare_eleazar_dataset(
-    seed=42, val_frac=0.05, feature_dim=100
+    seed=42, val_frac=0.05, feature_dim=128
 )
 ```
+
+## Training
+Run the full Eleazar zero-shot training, strict zero-shot validation, and drug-ranking pipeline:
+
+```bash
+python train_eleazar.py
+```
+
+Key defaults (tuned for Apple M3 Pro with a 12 GB MLX memory cap):
+- `--feature-dim 128` (`--n-hid 128`, `--n-out 128`, `--trainable-node-emb`, `--dropout 0.2`)
+- `--sim-measure all_nodes_profile_more` (`--agg-measure rarity`, `--proto-num 5`)
+- `--pretrain-epochs 5 --pretrain-steps 20 --pretrain-batch-size 40000 --pretrain-lr 2e-3`
+- `--finetune-epochs 120 --finetune-lr 2e-3 --weight-decay 1e-3 --dd-mp-dropout 0.5`
+- `--neg-sampling-mode hybrid` (`fix_dst` + uniform `corrupt_dst` + cross-relation indication↔contraindication hard negatives, class-balanced BCE)
+- `--memory-limit-gb 12.0 --cache-limit-gb 2.0`
+
+Outputs are written to `outputs/eleazar_zeroshot/` (`eleazar_predictions.json`, `eleazar_similar_diseases.json`, `val_metrics.json`, `train_log.jsonl`, and `checkpoint/{config.json,model.safetensors}`).
+
+## Preliminary Results (Eleazar Strict Zero-Shot)
+> **Preliminary**: Single-seed run (`seed=42`) prior to hyperparameter sweeps, multi-seed ensembling, and GraphMask path validation. Eleazar is held strictly zero-shot with **0** drug edges and **0** `disease_disease` edges.
+
+- **Hardware / Runtime**: Apple M3 Pro — `626.5s` (`10m27s`), **`7.37 GB`** peak RAM (capped at `12.0 GB`), `18,304,386` parameters (best checkpoint: epoch `100`).
+
+### Validation Performance (95/5 Split)
+| Evaluation | Macro AUROC | Macro AUPRC | Micro AUROC | Micro AUPRC |
+|---|---:|---:|---:|---:|
+| **Full 5% Validation** | `0.9060` | `0.8850` | `0.8797` | `0.8549` |
+| **Strict Zero-Shot Validation** *(393 diseases, 0 train DD edges)* | `0.8134` | `0.8017` | `0.7876` | `0.7615` |
+
+Per-relation full validation AUROC: `rev_off-label use` `0.9579`, `off-label use` `0.9424`, `rev_indication` `0.9147`, `indication` `0.9130`, `contraindication` `0.8786`, `rev_contraindication` `0.8296`.
+
+### Closest Biological Neighbor Diseases (`all_nodes_profile_more`)
+1. `pulmonary emphysema` (`0.1013`)
+2. `scleroderma` (`0.0976`)
+3. `pellagra` (`0.0913`)
+4. `acute intermittent porphyria` (`0.0725`)
+5. `vitamin A deficiency` (`0.0690`)
+*(also includes `Lyme disease`, `cirrhosis of liver`, `shigellosis`, `Legionnaires' disease`, and `keloid` in the top 10)*
+
+### Preliminary Top Clinical Drug Candidates
+*(Zero overlap between top `indication` and `contraindication` candidates; filtered to drugs participating in clinical DD edges.)*
+
+| Relation | Top Preliminary Candidates |
+|---|---|
+| **`indication`** | `Lodoxamide` (`0.8103`), `Aminobenzoic acid` (`0.8076`), `Epoetin beta` (`0.7909`), `Benzoic acid` (`0.7838`), `Hemin` (`0.7346`), `Cyclosporine` (`0.7265`), `Povidone-iodine` (`0.6883`), `Riboflavin` (`0.6816`) |
+| **`off-label use`** | `Sulfadiazine` (`0.9690`), `Sulfasalazine` (`0.9586`), `Auranofin` (`0.9412`), `Aurothioglucose` (`0.9389`), `Penicillamine` (`0.9119`), `Sodium aurothiomalate` (`0.9117`), `Methotrexate` (`0.8796`), `Indomethacin` (`0.8657`), `Diclofenac` (`0.8383`), `Azathioprine` (`0.7631`) |
+| **`contraindication`** | `Idoxuridine` (`0.8795`), `Sodium phosphate P 32` (`0.7929`), `Teceleukin` (`0.7682`), `Methoxsalen` (`0.7043`), `Daptomycin` (`0.6572`), `Arterolane` (`0.6431`), `Protamine sulfate` (`0.6244`), `Clortermine` (`0.5998`) |
+| **`indication − contraindication` margin** | `Hydroxocobalamin` (`+26.07`, net `0.5241`), `Afamelanotide` (`+21.87`), `Histrelin` (`+20.21`), `Bremelanotide` (`+19.35`, net `0.1885`), `Inositol` (`+18.69`), `Bromocriptine` (`+18.62`), `Levodopa` (`+18.42`), `Inositol nicotinate` (`+18.22`), `Collagenase clostridium histolyticum` (`+18.09`, net `0.2281`) |
+
+*Note*: Next steps are sorting margin ranking by `net_score = P(ind) × (1 − P(contra))` (so low-probability drugs with extreme negative contraindication logits don't outrank strong positives) and running **GraphMask** on the saved checkpoint to extract the mechanistic gene/phenotype paths behind Eleazar's top candidates.
