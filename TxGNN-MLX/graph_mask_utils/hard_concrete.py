@@ -1,16 +1,18 @@
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
 import math
+
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/hard_concrete.py
 class HardConcrete(nn.Module):
     def __init__(
         self,
-        beta: float=1/3,
-        gamma: float=-0.2,
-        zeta: float=1.0,
-        fix_temp: bool=True,
-        loc_bias: float=3.0
+        beta: float = 1 / 3,
+        gamma: float = -0.2,
+        zeta: float = 1.0,
+        fix_temp: bool = True,
+        loc_bias: float = 3.0,
     ) -> None:
         super().__init__()
         if beta <= 0:
@@ -19,35 +21,31 @@ class HardConcrete(nn.Module):
             raise ValueError("gamma must be < 0")
         if zeta <= 0:
             raise ValueError("zeta must be > 0")
-        self.temperature: float | mx.array = beta if fix_temp else mx.full((1,), beta, dtype=mx.float32)
+        self.temperature: float | mx.array = (
+            beta if fix_temp else mx.full((1,), beta, dtype=mx.float32)
+        )
         self.gamma = gamma
         self.zeta = zeta
         self.gamma_zeta_ratio: float = math.log(-gamma / zeta)
         self.loc_bias = loc_bias
 
     def __call__(
-        self,
-        x: mx.array,
-        summarize: bool=True
+        self, x: mx.array, summarize: bool = True
     ) -> tuple[mx.array, mx.array, mx.array, mx.array]:
         x = x + self.loc_bias
         if self.training:
             u = mx.random.uniform(
-                low=1e-6,
-                high=1.0 - 1e-6,
-                shape=x.shape,
-                dtype=mx.float32
+                low=1e-6, high=1.0 - 1e-6, shape=x.shape, dtype=mx.float32
             )
-            s = mx.sigmoid(
-                (mx.log(u) - mx.log(1 - u) + x) / self.temperature
-            )
+            s = mx.sigmoid((mx.log(u) - mx.log(1 - u) + x) / self.temperature)
             penalty = mx.sigmoid(x - self.temperature * self.gamma_zeta_ratio)
             penalty_not_sum = mx.stop_gradient(penalty)
         else:
             s = mx.sigmoid(x)
             penalty = mx.zeros_like(x)
             penalty_not_sum = mx.stop_gradient(penalty)
-        if summarize: penalty = penalty.mean()
+        if summarize:
+            penalty = penalty.mean()
         s = s * (self.zeta - self.gamma) + self.gamma
         clipped_s = self.clip(s)
         hard_concrete = (clipped_s > 0.5).astype(mx.float32)

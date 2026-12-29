@@ -41,7 +41,10 @@ ELEAZAR_PHENOTYPES: tuple[str, ...] = (
 ELEAZAR_NAME_ALIASES: dict[tuple[str, str], str] = {
     ("gene/protein", "ctgf"): "CCN2",
     ("effect/phenotype", "ichthyosis"): "Generalized ichthyosis",
-    ("effect/phenotype", "hyperpigmentation of the skin"): "Generalized hyperpigmentation",
+    (
+        "effect/phenotype",
+        "hyperpigmentation of the skin",
+    ): "Generalized hyperpigmentation",
     ("effect/phenotype", "scleroderma"): "Proximal scleroderma",
 }
 
@@ -74,7 +77,9 @@ def resolve_eleazar_edges(
 
     for gene in ELEAZAR_GENES:
         nid, canon_name = _resolve_single(name_to_id_by_type, "gene/protein", gene)
-        edges.append((ELEAZAR_NODE_TYPE, ELEAZAR_NODE_ID, "disease_protein", "gene/protein", nid))
+        edges.append(
+            (ELEAZAR_NODE_TYPE, ELEAZAR_NODE_ID, "disease_protein", "gene/protein", nid)
+        )
         resolved["disease_protein"].append(
             {"query": gene, "node_id": nid, "canonical_name": canon_name}
         )
@@ -82,7 +87,13 @@ def resolve_eleazar_edges(
     for pheno in ELEAZAR_PHENOTYPES:
         nid, canon_name = _resolve_single(name_to_id_by_type, "effect/phenotype", pheno)
         edges.append(
-            (ELEAZAR_NODE_TYPE, ELEAZAR_NODE_ID, "disease_phenotype_positive", "effect/phenotype", nid)
+            (
+                ELEAZAR_NODE_TYPE,
+                ELEAZAR_NODE_ID,
+                "disease_phenotype_positive",
+                "effect/phenotype",
+                nid,
+            )
         )
         resolved["disease_phenotype_positive"].append(
             {"query": pheno, "node_id": nid, "canonical_name": canon_name}

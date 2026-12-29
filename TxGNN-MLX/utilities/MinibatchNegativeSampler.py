@@ -1,6 +1,6 @@
-import mlx.core as mx # type: ignore
-import numpy as np # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
+import mlx.core as mx  # type: ignore
+import numpy as np  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
 
 from .FullGraphNegativeSampler import EdgeType, _sample_categorical
 

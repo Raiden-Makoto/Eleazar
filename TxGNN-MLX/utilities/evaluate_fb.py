@@ -1,9 +1,10 @@
 from collections.abc import Sequence
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-import numpy as np # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
-from mlx_graphs.metrics import average_precision_score, roc_auc_score # type: ignore
+
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+import numpy as np  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
+from mlx_graphs.metrics import average_precision_score, roc_auc_score  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 
@@ -55,8 +56,12 @@ def get_all_metrics_fb(
 
     micro_auroc = roc_auc_score(labels, scores)
     micro_auprc = average_precision_score(labels, scores)
-    macro_auroc = float(np.mean(list(auroc_rel.values()))) if auroc_rel else float("nan")
-    macro_auprc = float(np.mean(list(auprc_rel.values()))) if auprc_rel else float("nan")
+    macro_auroc = (
+        float(np.mean(list(auroc_rel.values()))) if auroc_rel else float("nan")
+    )
+    macro_auprc = (
+        float(np.mean(list(auprc_rel.values()))) if auprc_rel else float("nan")
+    )
 
     return auroc_rel, auprc_rel, micro_auroc, micro_auprc, macro_auroc, macro_auprc
 

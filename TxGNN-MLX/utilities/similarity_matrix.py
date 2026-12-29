@@ -1,4 +1,4 @@
-import mlx.core as mx # type: ignore
+import mlx.core as mx  # type: ignore
 
 
 def cosine_similarity(a: mx.array, b: mx.array, eps: float = 1e-8) -> mx.array:

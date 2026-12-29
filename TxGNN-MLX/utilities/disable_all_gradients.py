@@ -1,4 +1,4 @@
-import mlx.nn as nn # type: ignore
+import mlx.nn as nn  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 

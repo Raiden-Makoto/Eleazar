@@ -1,5 +1,6 @@
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/moving_average.py
 
+
 class MovingAverage:
     window_size: int | None
     current_value: float
@@ -11,7 +12,9 @@ class MovingAverage:
         if use_window and (
             window_size is None or isinstance(window_size, bool) or window_size <= 0
         ):
-            raise ValueError("window_size must be a positive integer when use_window=True")
+            raise ValueError(
+                "window_size must be a positive integer when use_window=True"
+            )
         self.window_size = window_size
         self.current_value = 0.0
         self.observation_count = 0
@@ -29,10 +32,14 @@ class MovingAverage:
                 drop_value = self.observations[current_window_idx]
                 self.current_value += insert_value - drop_value
             else:
-                self.current_value += (obs - self.current_value) / (self.observation_count + 1)
+                self.current_value += (obs - self.current_value) / (
+                    self.observation_count + 1
+                )
             self.observations[current_window_idx] = insert_value
         else:
-            self.current_value += (obs - self.current_value) / (self.observation_count + 1)
+            self.current_value += (obs - self.current_value) / (
+                self.observation_count + 1
+            )
         self.observation_count += 1
 
     def get_value(self) -> float:

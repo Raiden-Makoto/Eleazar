@@ -1,22 +1,24 @@
-import mlx.core as mx # type: ignore
-import numpy as np # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
+import mlx.core as mx  # type: ignore
+import numpy as np  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 
 EdgeType = tuple[str, str, str]
 
-_SUPPORTED_METHODS = frozenset({
-    "corrupt_dst",
-    "corrupt_src",
-    "corrupt_both",
-    "multinomial_src",
-    "multinomial_dst",
-    "inverse_src",
-    "inverse_dst",
-    "fix_src",
-    "fix_dst",
-})
+_SUPPORTED_METHODS = frozenset(
+    {
+        "corrupt_dst",
+        "corrupt_src",
+        "corrupt_both",
+        "multinomial_src",
+        "multinomial_dst",
+        "inverse_src",
+        "inverse_dst",
+        "fix_src",
+        "fix_dst",
+    }
+)
 
 
 def _sample_categorical(weights: mx.array, num_samples: int) -> mx.array:
@@ -52,13 +54,21 @@ def construct_negative_graph_each_etype(
 
     if method == "corrupt_dst":
         neg_src = mx.repeat(src, k)
-        neg_dst = mx.random.randint(0, num_nodes[vtype], shape=(num_samples,), dtype=mx.int32)
+        neg_dst = mx.random.randint(
+            0, num_nodes[vtype], shape=(num_samples,), dtype=mx.int32
+        )
     elif method == "corrupt_src":
         neg_dst = mx.repeat(dst, k)
-        neg_src = mx.random.randint(0, num_nodes[utype], shape=(num_samples,), dtype=mx.int32)
+        neg_src = mx.random.randint(
+            0, num_nodes[utype], shape=(num_samples,), dtype=mx.int32
+        )
     elif method == "corrupt_both":
-        neg_src = mx.random.randint(0, num_nodes[utype], shape=(num_samples,), dtype=mx.int32)
-        neg_dst = mx.random.randint(0, num_nodes[vtype], shape=(num_samples,), dtype=mx.int32)
+        neg_src = mx.random.randint(
+            0, num_nodes[utype], shape=(num_samples,), dtype=mx.int32
+        )
+        neg_dst = mx.random.randint(
+            0, num_nodes[vtype], shape=(num_samples,), dtype=mx.int32
+        )
     elif method in ("multinomial_src", "inverse_src", "fix_src"):
         neg_dst = mx.repeat(dst, k)
         neg_src = _sample_categorical(weights[etype], num_samples)
@@ -70,7 +80,9 @@ def construct_negative_graph_each_etype(
         if int(neg_dst.shape[0]) == 0:
             return {etype: mx.zeros((2, 0), dtype=mx.int32)}
 
-    return {etype: mx.stack([neg_src.astype(mx.int32), neg_dst.astype(mx.int32)], axis=0)}
+    return {
+        etype: mx.stack([neg_src.astype(mx.int32), neg_dst.astype(mx.int32)], axis=0)
+    }
 
 
 class FullGraphNegativeSampler:
@@ -124,4 +136,6 @@ class FullGraphNegativeSampler:
             )
             if int(temp[etype].shape[1]) > 0:
                 out.update(temp)
-        return HeteroGraphData(edge_index_dict=out, num_nodes_dict=dict(graph.num_nodes))
+        return HeteroGraphData(
+            edge_index_dict=out, num_nodes_dict=dict(graph.num_nodes)
+        )

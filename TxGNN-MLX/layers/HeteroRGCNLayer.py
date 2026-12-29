@@ -1,9 +1,9 @@
 from collections.abc import Sequence
-from typing import Any
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
-from mlx_graphs.utils.scatter import scatter # type: ignore
+
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
+from mlx_graphs.utils.scatter import scatter  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/model.py
 
@@ -45,9 +45,7 @@ class HeteroRGCNLayer(nn.Module):
 
         self.in_size = in_size
         self.out_size = out_size
-        self.weight = {
-            name: nn.Linear(in_size, out_size) for name in unique_etypes
-        }
+        self.weight = {name: nn.Linear(in_size, out_size) for name in unique_etypes}
 
         self._gate: dict[str, list[nn.Module]] | None = None
         self._baseline: dict[str, list[nn.Module]] | None = None

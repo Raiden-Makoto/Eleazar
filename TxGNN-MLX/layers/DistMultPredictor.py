@@ -1,11 +1,11 @@
 import math
 from collections import Counter
 from collections.abc import Sequence
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-import numpy as np # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
 
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+import numpy as np  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
 from utilities.similarity_matrix import cosine_similarity
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/model.py
@@ -21,26 +21,32 @@ _DEFAULT_DD_ETYPES: tuple[EdgeType, ...] = (
     ("disease", "rev_off-label use", "drug"),
 )
 
-_SIM_MEASURES = frozenset({
-    "all_nodes_profile",
-    "all_nodes_profile_more",
-    "protein_profile",
-    "protein_random_walk",
-    "embedding",
-})
-_AGG_MEASURES = frozenset({
-    "learn",
-    "heuristics-0.8",
-    "avg",
-    "rarity",
-    "100proto",
-})
-_PROFILE_MEASURES = frozenset({
-    "all_nodes_profile",
-    "all_nodes_profile_more",
-    "protein_profile",
-    "protein_random_walk",
-})
+_SIM_MEASURES = frozenset(
+    {
+        "all_nodes_profile",
+        "all_nodes_profile_more",
+        "protein_profile",
+        "protein_random_walk",
+        "embedding",
+    }
+)
+_AGG_MEASURES = frozenset(
+    {
+        "learn",
+        "heuristics-0.8",
+        "avg",
+        "rarity",
+        "100proto",
+    }
+)
+_PROFILE_MEASURES = frozenset(
+    {
+        "all_nodes_profile",
+        "all_nodes_profile_more",
+        "protein_profile",
+        "protein_random_walk",
+    }
+)
 
 
 def exponential(x: mx.array, lamb: float) -> mx.array:
@@ -518,9 +524,8 @@ class DistMultPredictor(nn.Module):
                                     self._profiles_cache,
                                 )
 
-                            exclude_self = (
-                                len(q_ids) == len(k_ids)
-                                and bool(np.array_equal(q_ids, k_ids))
+                            exclude_self = len(q_ids) == len(k_ids) and bool(
+                                np.array_equal(q_ids, k_ids)
                             )
                             proto_out = _aggregate_proto(
                                 sim, d_keys, self.k, exclude_self=exclude_self

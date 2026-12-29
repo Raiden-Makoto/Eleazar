@@ -1,7 +1,8 @@
 import csv
 from collections.abc import Sequence
 from pathlib import Path
-import numpy as np # type: ignore
+
+import numpy as np  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 
@@ -119,9 +120,15 @@ def _split_dd_by_disease_sets(
     fold_seed: int,
     frac: Sequence[float],
 ) -> dict[str, KGTable]:
-    df_dd_train = _slice_table(df_dd, np.flatnonzero(np.isin(df_dd["y_idx"], train_diseases)))
-    df_dd_valid = _slice_table(df_dd, np.flatnonzero(np.isin(df_dd["y_idx"], valid_diseases)))
-    df_dd_test = _slice_table(df_dd, np.flatnonzero(np.isin(df_dd["y_idx"], test_diseases)))
+    df_dd_train = _slice_table(
+        df_dd, np.flatnonzero(np.isin(df_dd["y_idx"], train_diseases))
+    )
+    df_dd_valid = _slice_table(
+        df_dd, np.flatnonzero(np.isin(df_dd["y_idx"], valid_diseases))
+    )
+    df_dd_test = _slice_table(
+        df_dd, np.flatnonzero(np.isin(df_dd["y_idx"], test_diseases))
+    )
 
     tr_bg, va_bg, te_bg = _split_by_relation(df_not_dd, fold_seed, frac)
     return {
@@ -224,7 +231,9 @@ def create_fold_cv(
     num_splits: int = 20,
 ) -> tuple[KGTable, KGTable, KGTable]:
     if split_num < 1 or split_num > num_splits:
-        raise ValueError(f"split_num must be between 1 and {num_splits}, got {split_num}")
+        raise ValueError(
+            f"split_num must be between 1 and {num_splits}, got {split_num}"
+        )
 
     is_dd = np.isin(df["relation"], list(_DD_REL_TYPES))
     df_not_dd = _slice_table(df, np.flatnonzero(~is_dd))

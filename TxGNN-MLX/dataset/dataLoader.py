@@ -5,10 +5,10 @@ import shutil
 import tarfile
 from pathlib import Path
 from typing import Any
-import mlx.core as mx # type: ignore
-import numpy as np # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
 
+import mlx.core as mx  # type: ignore
+import numpy as np  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
 from utilities import (
     convert2str,
     create_hetero_graph,
@@ -17,6 +17,7 @@ from utilities import (
     initialize_node_embedding,
     preprocess_kg,
 )
+
 from .eleazar import (
     ELEAZAR_NAME,
     ELEAZAR_NODE_ID,
@@ -44,8 +45,16 @@ _ARCHIVE_SUFFIX_MAP_BASE: dict[tuple[str, ...], str] = {
 }
 _ARCHIVE_SUFFIX_MAP_RD: dict[tuple[str, ...], str] = {
     ("dataset", "literature_curation", "20260529-primekg_plus_rd.csv"): "kg.csv",
-    ("dataset", "literature_curation", "20260529-primekg_plus_rd_nodes.csv"): "node.csv",
-    ("dataset", "literature_curation", "20260529-primekg_plus_rd_edges.csv"): "edges.csv",
+    (
+        "dataset",
+        "literature_curation",
+        "20260529-primekg_plus_rd_nodes.csv",
+    ): "node.csv",
+    (
+        "dataset",
+        "literature_curation",
+        "20260529-primekg_plus_rd_edges.csv",
+    ): "edges.csv",
 }
 _REQUIRED_FILES = ("kg.csv", "node.csv", "edges.csv")
 
@@ -189,7 +198,8 @@ class DataLoader:
         self.df_test = None
 
         if all(
-            (self.data_dir / name).exists() and (self.data_dir / name).stat().st_size > 0
+            (self.data_dir / name).exists()
+            and (self.data_dir / name).stat().st_size > 0
             for name in _REQUIRED_FILES
         ):
             print("Found local copy...")
@@ -229,8 +239,12 @@ class DataLoader:
                 mappings = json.load(f)
             train_raw = mx.load(str(train_path))
             val_raw = mx.load(str(val_path))
-            train_edges = {_decode_etype(k): v.astype(mx.int32) for k, v in train_raw.items()}
-            val_edges = {_decode_etype(k): v.astype(mx.int32) for k, v in val_raw.items()}
+            train_edges = {
+                _decode_etype(k): v.astype(mx.int32) for k, v in train_raw.items()
+            }
+            val_edges = {
+                _decode_etype(k): v.astype(mx.int32) for k, v in val_raw.items()
+            }
             num_nodes = {str(k): int(v) for k, v in mappings["num_nodes"].items()}
             train_graph = HeteroGraphData(
                 edge_index_dict=train_edges, num_nodes_dict=num_nodes
@@ -260,7 +274,15 @@ class DataLoader:
             if header is None:
                 raise ValueError(f"CSV file has no header: {raw_kg_path}")
             col_idx = {name: i for i, name in enumerate(header)}
-            required = ("relation", "x_id", "x_type", "x_name", "y_id", "y_type", "y_name")
+            required = (
+                "relation",
+                "x_id",
+                "x_type",
+                "x_name",
+                "y_id",
+                "y_type",
+                "y_name",
+            )
             missing = [c for c in required if c not in col_idx]
             if missing:
                 raise ValueError(f"kg.csv missing required columns {missing}")
@@ -341,7 +363,9 @@ class DataLoader:
             num_nodes[ntype] = len(ordered_ids)
 
         # Stratified 95/5 split on forward edges, pinning 100% of Eleazar rows to train
-        print(f"Splitting forward edges ({1.0 - val_frac:.0%}/{val_frac:.0%}) stratified per relation...")
+        print(
+            f"Splitting forward edges ({1.0 - val_frac:.0%}/{val_frac:.0%}) stratified per relation..."
+        )
         rng = np.random.default_rng(seed)
         train_fwd: dict[EdgeType, np.ndarray] = {}
         val_fwd: dict[EdgeType, np.ndarray] = {}

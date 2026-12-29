@@ -1,6 +1,6 @@
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 

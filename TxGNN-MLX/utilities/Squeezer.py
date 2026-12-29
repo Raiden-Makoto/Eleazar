@@ -1,7 +1,8 @@
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/squeezer.py
+
 
 class Squeezer(nn.Module):
     def __init__(self):

@@ -1,8 +1,9 @@
 from collections.abc import Sequence
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
-from mlx_graphs.utils.scatter import scatter, scatter_softmax # type: ignore
+
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
+from mlx_graphs.utils.scatter import scatter, scatter_softmax  # type: ignore
 
 from .HeteroRGCNLayer import EdgeType, _resolve_dst_rel
 
@@ -32,9 +33,7 @@ class AttentionHeteroRGCNLayer(nn.Module):
 
         self.in_size = in_size
         self.out_size = out_size
-        self.weight = {
-            name: nn.Linear(in_size, out_size) for name in unique_etypes
-        }
+        self.weight = {name: nn.Linear(in_size, out_size) for name in unique_etypes}
         self.attn_fc = {
             name: nn.Linear(out_size * 2, 1, bias=False) for name in unique_etypes
         }
@@ -81,9 +80,7 @@ class AttentionHeteroRGCNLayer(nn.Module):
                 att[et] = mx.stop_gradient(e)
 
             alpha = scatter_softmax(e, dst, out_size=num_nodes[dsttype])
-            h_et = scatter(
-                alpha * wh_src, dst, out_size=num_nodes[dsttype], aggr="add"
-            )
+            h_et = scatter(alpha * wh_src, dst, out_size=num_nodes[dsttype], aggr="add")
             out[dsttype] = out[dsttype] + h_et
 
         return out, att

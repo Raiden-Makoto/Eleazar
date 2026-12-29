@@ -1,10 +1,11 @@
 from collections.abc import Sequence
 from typing import Any
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-import numpy as np # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
-from mlx_graphs.metrics import average_precision_score, roc_auc_score # type: ignore
+
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+import numpy as np  # type: ignore
+from mlx_graphs.data import HeteroGraphData  # type: ignore
+from mlx_graphs.metrics import average_precision_score, roc_auc_score  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 
@@ -79,7 +80,9 @@ def evaluate_graphmask(
     f = penalty * penalty_scaling
     _g = mx.maximum(loss - allowance, 0.0).mean()
 
-    mx.eval(original_predictions, updated_predictions, loss_pred, loss_pred_ori, loss, f, _g)
+    mx.eval(
+        original_predictions, updated_predictions, loss_pred, loss_pred_ori, loss, f, _g
+    )
 
     total_edges = sum(G.num_edges.values())
     masked_l1 = float(num_masked[0]) / total_edges if total_edges > 0 else 0.0

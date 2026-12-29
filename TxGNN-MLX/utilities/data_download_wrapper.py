@@ -1,7 +1,8 @@
 import os
 from pathlib import Path
-import requests # type: ignore
-from tqdm.auto import tqdm # type: ignore
+
+import requests  # type: ignore
+from tqdm.auto import tqdm  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 

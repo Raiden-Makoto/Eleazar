@@ -2,8 +2,9 @@ import csv
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-import numpy as np # type: ignore
-from tqdm.auto import tqdm # type: ignore
+
+import numpy as np  # type: ignore
+from tqdm.auto import tqdm  # type: ignore
 
 from .convert2str import convert2str
 
@@ -48,7 +49,9 @@ def _read_kg_csv(csv_path: Path) -> tuple[dict[str, np.ndarray], bool]:
             if has_split:
                 cols["split"].append(row["split"])
 
-    table: dict[str, np.ndarray] = {k: np.asarray(v, dtype=object) for k, v in cols.items()}
+    table: dict[str, np.ndarray] = {
+        k: np.asarray(v, dtype=object) for k, v in cols.items()
+    }
     return table, has_split
 
 

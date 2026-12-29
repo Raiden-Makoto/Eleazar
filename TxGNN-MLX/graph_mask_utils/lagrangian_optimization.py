@@ -1,10 +1,10 @@
 from collections.abc import Callable
 from typing import Any
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-import mlx.optimizers as optim # type: ignore
-from mlx.utils import tree_map # type: ignore
 
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
+import mlx.optimizers as optim  # type: ignore
+from mlx.utils import tree_map  # type: ignore
 from utilities.CenteredRMSprop import CenteredRMSprop
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/lagrangian_optimization.py
@@ -80,6 +80,7 @@ class LagrangianOptimization:
         Compute L(x, alpha) = f(x) + softplus(alpha) * g(x), minimizing w.r.t.
         model parameters and maximizing w.r.t. alpha.
         """
+
         def inner_fn(
             params: dict,
             alpha: mx.array,
@@ -107,9 +108,7 @@ class LagrangianOptimization:
 
             self.update_counter += 1
             if self.update_counter % self.batch_size_multiplier == 0:
-                self._apply_step(
-                    model, self._accum_model_grads, self._accum_alpha_grad
-                )
+                self._apply_step(model, self._accum_model_grads, self._accum_alpha_grad)
                 self._accum_model_grads = None
                 self._accum_alpha_grad = None
         else:

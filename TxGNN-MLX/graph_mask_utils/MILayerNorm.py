@@ -1,7 +1,8 @@
 from collections.abc import Sequence
 from math import sqrt
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
+
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
 
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/graphmask/multiple_inputs_layernorm_linear.py
 
@@ -38,8 +39,8 @@ class MultipleInputLayerNorm(nn.Module):
         self.output_shape = output_shape if force_output is None else force_output
         self.init_type = init_type
         self.components = len(dims)
-        self.transforms = [] # lists of layers are trainable by default in MLX
-        self.layer_norms = [] # lists of layers are trainable by default in MLX
+        self.transforms = []  # lists of layers are trainable by default in MLX
+        self.layer_norms = []  # lists of layers are trainable by default in MLX
         for dim in self.input_shape:
             self.transforms.append(nn.Linear(dim, output_shape, bias=False))
             self.layer_norms.append(nn.LayerNorm(output_shape))
@@ -51,7 +52,7 @@ class MultipleInputLayerNorm(nn.Module):
     def reset_parameters(self) -> None:
         fan_in = sum(self.input_shape)
         std = sqrt(2.0 / float(fan_in + self.output_shape))
-        a = sqrt(3.0) * std # Calculate uniform bounds from standard deviation
+        a = sqrt(3.0) * std  # Calculate uniform bounds from standard deviation
         for transform in self.transforms:
             if self.init_type == "xavier":
                 transform.weight = mx.random.uniform(

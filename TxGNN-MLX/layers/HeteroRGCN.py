@@ -1,11 +1,11 @@
 import math
 from collections.abc import Sequence
-import mlx.core as mx # type: ignore
-import mlx.nn as nn # type: ignore
-from mlx_graphs.data import HeteroGraphData # type: ignore
 
+import mlx.core as mx  # type: ignore
+import mlx.nn as nn  # type: ignore
 from graph_mask_utils.MILayerNorm import MultipleInputLayerNorm
 from graph_mask_utils.sigmoid_penalty import SigmoidPenalty
+from mlx_graphs.data import HeteroGraphData  # type: ignore
 from utilities.Squeezer import Squeezer
 
 from .AttentionHeteroRGCNLayer import AttentionHeteroRGCNLayer
@@ -62,9 +62,7 @@ class HeteroRGCN(nn.Module):
             self.layer1 = HeteroRGCNLayer(in_size, hidden_size, etypes)
             self.layer2 = HeteroRGCNLayer(hidden_size, out_size, etypes)
 
-        rel2idx: dict[EdgeType, int] = {
-            et: i for i, et in enumerate(G.edge_types)
-        }
+        rel2idx: dict[EdgeType, int] = {et: i for i, et in enumerate(G.edge_types)}
         self.pred = DistMultPredictor(
             n_hid=out_size,
             num_rels=len(rel2idx),
@@ -124,10 +122,20 @@ class HeteroRGCN(nn.Module):
             h = self.layer2(blocks[1], h_dict)
 
         scores_pos, out_pos = self.pred(
-            pos_G, G, h, pretrain_mode=pretrain_mode, mode=f"{mode}_pos", block=blocks[1]
+            pos_G,
+            G,
+            h,
+            pretrain_mode=pretrain_mode,
+            mode=f"{mode}_pos",
+            block=blocks[1],
         )
         scores_neg, out_neg = self.pred(
-            neg_G, G, h, pretrain_mode=pretrain_mode, mode=f"{mode}_neg", block=blocks[1]
+            neg_G,
+            G,
+            h,
+            pretrain_mode=pretrain_mode,
+            mode=f"{mode}_neg",
+            block=blocks[1],
         )
         return scores_pos, scores_neg, out_pos, out_neg
 
@@ -166,7 +174,9 @@ class HeteroRGCN(nn.Module):
             return a_dict_l1, a_dict_l2
 
         if neg_G is None:
-            raise ValueError("neg_G is required when return_h=False and return_att=False")
+            raise ValueError(
+                "neg_G is required when return_h=False and return_att=False"
+            )
 
         pos_graph = eval_pos_G if eval_pos_G is not None else G
         scores_pos, out_pos = self.pred(
