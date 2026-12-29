@@ -121,19 +121,7 @@ def _print_dict(d: dict[EdgeType, float], dd_only: bool = True) -> None:
         print(f"  {k}: {v:.4f}")
 
 
-def _to_wandb_table(
-    auroc_rel: dict[EdgeType, float],
-    auprc_rel: dict[EdgeType, float],
-) -> list[list[Any]]:
-    rows: list[list[Any]] = []
-    for idx, etype in enumerate(auroc_rel):
-        rows.append(
-            [idx, str(etype), auroc_rel[etype], auprc_rel.get(etype, float("nan"))]
-        )
-    return rows
-
-
-def _get_wandb_log_dict(
+def _format_metrics_dict(
     auroc_rel: dict[EdgeType, float],
     auprc_rel: dict[EdgeType, float],
     micro_auroc: float,
@@ -241,8 +229,6 @@ class TxGNN:
     df_test: KGTable | None
     disease_rel_types: tuple[str, ...]
     dd_etypes: tuple[EdgeType, ...]
-    weight_bias_track: bool
-    wandb: Any
     config: dict[str, Any] | None
     model: HeteroRGCN | None
     best_model: HeteroRGCN | None
@@ -258,9 +244,6 @@ class TxGNN:
     def __init__(
         self,
         data: DataLoader,
-        weight_bias_track: bool = False,
-        proj_name: str = "TxGNN",
-        exp_name: str = "TxGNN",
         seed: int = 0,
     ) -> None:
         if data.G is None:
@@ -284,15 +267,6 @@ class TxGNN:
 
         self.disease_rel_types = DISEASE_REL_TYPES
         self.dd_etypes = DD_ETYPES
-
-        self.weight_bias_track = weight_bias_track
-        if self.weight_bias_track:
-            import wandb  # type: ignore
-
-            wandb.init(project=proj_name, name=exp_name)
-            self.wandb = wandb
-        else:
-            self.wandb = None
 
         self.config = None
         self.model = None
@@ -405,7 +379,6 @@ class TxGNN:
         learning_rate: float = 1e-3,
         batch_size: int | None = 1024,
         train_print_per_n: int = 20,
-        sweep_wandb: Any = None,
     ) -> None:
         model, config = self._ensure_model()
         if self.no_kg:
@@ -518,13 +491,11 @@ class TxGNN:
                 mx.eval(model.parameters(), optimizer.state, loss, scores, labels)
 
                 loss_val = float(loss.item())
-                if self.weight_bias_track and self.wandb is not None:
-                    self.wandb.log({"Pretraining Loss": loss_val})
 
                 if step % train_print_per_n == 0:
                     (
-                        auroc_rel,
-                        auprc_rel,
+                        _auroc_rel,
+                        _auprc_rel,
                         micro_auroc,
                         micro_auprc,
                         macro_auroc,
@@ -538,30 +509,6 @@ class TxGNN:
                         full_mode=True,
                     )
                     lr_val = _get_lr_float(optimizer)
-
-                    if self.weight_bias_track and self.wandb is not None:
-                        temp_d = _get_wandb_log_dict(
-                            auroc_rel,
-                            auprc_rel,
-                            micro_auroc,
-                            micro_auprc,
-                            macro_auroc,
-                            macro_auprc,
-                            "Pretraining",
-                        )
-                        temp_d["Pretraining LR"] = lr_val
-                        self.wandb.log(temp_d)
-
-                    if sweep_wandb is not None:
-                        sweep_wandb.log(
-                            {
-                                "pretraining_loss": loss_val,
-                                "pretraining_micro_auroc": micro_auroc,
-                                "pretraining_macro_auroc": macro_auroc,
-                                "pretraining_micro_auprc": micro_auprc,
-                                "pretraining_macro_auprc": macro_auprc,
-                            }
-                        )
 
                     print(
                         f"Epoch: {epoch} Step: {step} LR: {lr_val:.5f} Loss {loss_val:.4f}, "
@@ -579,7 +526,6 @@ class TxGNN:
         learning_rate: float = 1e-3,
         train_print_per_n: int = 5,
         valid_per_n: int = 25,
-        sweep_wandb: Any = None,
         save_name: str | Path | None = None,
     ) -> dict[str, Any]:
         model, config = self._ensure_model()
@@ -644,9 +590,6 @@ class TxGNN:
             loss_val = float(loss.item())
             lr_val = scheduler.step(loss_val)
 
-            if self.weight_bias_track and self.wandb is not None:
-                self.wandb.log({"Training Loss": loss_val})
-
             if epoch % train_print_per_n == 0:
                 scores = mx.sigmoid(logits)
                 mx.eval(scores)
@@ -665,19 +608,6 @@ class TxGNN:
                     self.G,
                     full_mode=True,
                 )
-
-                if self.weight_bias_track and self.wandb is not None:
-                    temp_d = _get_wandb_log_dict(
-                        auroc_rel,
-                        auprc_rel,
-                        micro_auroc,
-                        micro_auprc,
-                        macro_auroc,
-                        macro_auprc,
-                        "Training",
-                    )
-                    temp_d["LR"] = lr_val
-                    self.wandb.log(temp_d)
 
                 print(
                     f"Epoch: {epoch} LR: {lr_val:.5f} Loss {loss_val:.4f}, "
@@ -734,34 +664,6 @@ class TxGNN:
                 _print_dict(auprc_rel)
                 print("----------------------------------------------")
 
-                if sweep_wandb is not None:
-                    sweep_wandb.log(
-                        {
-                            "validation_loss": val_loss,
-                            "validation_micro_auroc": micro_auroc,
-                            "validation_macro_auroc": macro_auroc,
-                            "validation_micro_auprc": micro_auprc,
-                            "validation_macro_auprc": macro_auprc,
-                        }
-                    )
-
-                if self.weight_bias_track and self.wandb is not None:
-                    temp_d = _get_wandb_log_dict(
-                        auroc_rel,
-                        auprc_rel,
-                        micro_auroc,
-                        micro_auprc,
-                        macro_auroc,
-                        macro_auprc,
-                        "Validation",
-                    )
-                    temp_d["Validation Loss"] = val_loss
-                    temp_d["Validation Relation Performance"] = self.wandb.Table(
-                        data=_to_wandb_table(auroc_rel, auprc_rel),
-                        columns=["rel_id", "Rel", "AUROC", "AUPRC"],
-                    )
-                    self.wandb.log(temp_d)
-
         final_weights = (
             best_weights if best_weights is not None else _snapshot_weights(model)
         )
@@ -806,7 +708,7 @@ class TxGNN:
                 f"Testing Macro AUPRC {macro_auprc:.4f}"
             )
 
-            log_dict = _get_wandb_log_dict(
+            log_dict = _format_metrics_dict(
                 auroc_rel,
                 auprc_rel,
                 micro_auroc,
@@ -826,15 +728,6 @@ class TxGNN:
                     "test_auprc_rel": auprc_rel,
                 }
             )
-
-            if self.weight_bias_track and self.wandb is not None:
-                temp_d = dict(log_dict)
-                temp_d["Testing Loss"] = test_loss
-                temp_d["Testing Relation Performance"] = self.wandb.Table(
-                    data=_to_wandb_table(auroc_rel, auprc_rel),
-                    columns=["rel_id", "Rel", "AUROC", "AUPRC"],
-                )
-                self.wandb.log(temp_d)
 
             if save_name is not None:
                 save_path = Path(save_name)
@@ -1175,18 +1068,6 @@ class TxGNN:
                     f"num_masked_l1={frac_l1:.4f}, num_masked_l2={frac_l2:.4f}"
                 )
 
-                if self.weight_bias_track and self.wandb is not None:
-                    self.wandb.log(
-                        {
-                            "divergence": g_moving_average.get_value(),
-                            "penalty": f_moving_average.get_value(),
-                            "bce_masked": bce_upd,
-                            "bce_original": bce_ori,
-                            "%masked_L1": frac_l1,
-                            "%masked_L2": frac_l2,
-                        }
-                    )
-
                 if (
                     epoch % valid_per_n == 0
                     and self.g_valid_pos is not None
@@ -1203,8 +1084,6 @@ class TxGNN:
                         allowance=allowance,
                         penalty_scaling=penalty_scaling,
                         mode="validation",
-                        weight_bias_track=self.weight_bias_track,
-                        wandb=self.wandb,
                         no_base=no_base,
                     )
                     assert isinstance(loss_sum, float)
@@ -1235,14 +1114,10 @@ class TxGNN:
                 allowance=allowance,
                 penalty_scaling=penalty_scaling,
                 mode="testing",
-                weight_bias_track=self.weight_bias_track,
-                wandb=self.wandb,
                 no_base=no_base,
             )
             assert isinstance(result, tuple)
             _, metrics = result
-            if self.weight_bias_track and self.wandb is not None:
-                self.wandb.log(metrics)
 
         return metrics
 

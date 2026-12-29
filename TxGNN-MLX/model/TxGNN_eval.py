@@ -380,8 +380,6 @@ class TxGNN_Eval:
     df_valid: KGTable | None
     df_test: KGTable | None
     val_edges: dict[EdgeType, mx.array] | None
-    weight_bias_track: bool
-    wandb: Any
     disease_rel_types: tuple[str, ...]
     out: dict[str, Any] | None
 
@@ -398,8 +396,6 @@ class TxGNN_Eval:
         df_valid: KGTable | None = None,
         df_test: KGTable | None = None,
         val_edges: dict[EdgeType, mx.array] | None = None,
-        weight_bias_track: bool = False,
-        wandb: Any = None,
     ) -> None:
         self.best_model = model
         self.G = G
@@ -411,8 +407,6 @@ class TxGNN_Eval:
         self.df_valid = df_valid
         self.df_test = df_test
         self.val_edges = val_edges
-        self.weight_bias_track = weight_bias_track
-        self.wandb = wandb
         self.disease_rel_types = DISEASE_REL_TYPES
         self.out = None
 
@@ -432,8 +426,6 @@ class TxGNN_Eval:
             df_valid=getattr(runner, "df_valid", None),
             df_test=getattr(runner, "df_test", None),
             val_edges=getattr(runner, "val_edges", None),
-            weight_bias_track=getattr(runner, "weight_bias_track", False),
-            wandb=getattr(runner, "wandb", None),
         )
 
     def _compute_embeddings(self) -> dict[str, mx.array]:
@@ -622,7 +614,6 @@ class TxGNN_Eval:
             labels_all: dict[str, dict[str, dict[str, int]]] = {}
             summary_all: dict[str, list[list[Any]]] = {}
             results_all: dict[str, dict[str, dict[str, Any]]] = {}
-            wandb_payload: dict[str, Any] = {}
 
             for rev_rel in self.disease_rel_types:
                 if verbose:
@@ -640,17 +631,6 @@ class TxGNN_Eval:
                 labels_all[rev_rel] = labels_rel
                 summary_all[rev_rel] = summary_rows
                 results_all[rev_rel] = metrics
-
-                if self.weight_bias_track and self.wandb is not None:
-                    wandb_payload[f"disease_centric_evaluation_{rev_rel}"] = (
-                        self.wandb.Table(
-                            data=summary_rows,
-                            columns=["metric_id", "metric", "mean", "std"],
-                        )
-                    )
-
-            if self.weight_bias_track and self.wandb is not None and wandb_payload:
-                self.wandb.log(wandb_payload)
 
             if return_raw:
                 self.out = {

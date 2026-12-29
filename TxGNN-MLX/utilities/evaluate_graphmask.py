@@ -23,8 +23,6 @@ def evaluate_graphmask(
     allowance: float,
     penalty_scaling: float,
     mode: str = "validation",
-    weight_bias_track: bool = False,
-    wandb: Any = None,
     no_base: bool = False,
 ) -> float | tuple[float, dict[str, float]]:
     model.eval()
@@ -130,18 +128,6 @@ def evaluate_graphmask(
         test_metrics["test auprc update"] = average_precision_score(y_, pred_update)
         test_metrics["test %masked_L1"] = masked_l1
         test_metrics["test %masked_L2"] = masked_l2
-
-    if weight_bias_track and wandb is not None:
-        wandb.log(
-            {
-                f"{mode} divergence": g_val,
-                f"{mode} penalty": f_val,
-                f"{mode} bce_masked": bce_upd,
-                f"{mode} bce_original": bce_ori,
-                f"{mode} %masked_L1": masked_l1,
-                f"{mode} %masked_L2": masked_l2,
-            }
-        )
 
     if mode == "testing":
         return g_val + f_val, test_metrics
