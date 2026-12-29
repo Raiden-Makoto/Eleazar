@@ -174,6 +174,34 @@ class TrainLogger:
             )
         self.console.print(table)
 
+    def log_margin_ranking_table(
+        self,
+        title: str,
+        rows: Sequence[dict[str, Any]],
+    ) -> None:
+        if not self.enabled:
+            return
+        table = Table(title=title, header_style="bold magenta")
+        table.add_column("Rank", justify="right", style="bold")
+        table.add_column("Drug ID", style="dim")
+        table.add_column("Drug Name", style="white")
+        table.add_column("Net Score", justify="right", style="bold green")
+        table.add_column("Ind", justify="right", style="green")
+        table.add_column("Contra", justify="right", style="red")
+        table.add_column("Margin", justify="right", style="cyan")
+
+        for row in rows:
+            table.add_row(
+                str(row["rank"]),
+                str(row["drug_id"]),
+                str(row["drug_name"]),
+                f"{float(row['net_score']):.4f}",
+                f"{float(row['indication_score']):.4f}",
+                f"{float(row['contraindication_score']):.4f}",
+                f"{float(row['margin_logit']):+.4f}",
+            )
+        self.console.print(table)
+
     def progress(self, description: str = "") -> Progress:
         return Progress(
             SpinnerColumn(),

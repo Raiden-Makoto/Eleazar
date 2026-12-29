@@ -485,12 +485,24 @@ class TxGNN_Eval:
             return [idx2id_drug[i] for i in sorted(seen_drugs)]
         return [idx2id_drug[i] for i in range(self.G.num_nodes["drug"])]
 
+    def _clinical_drug_indices(self) -> set[int]:
+        clinical: set[int] = set()
+        for rev_rel in self.disease_rel_types:
+            for adj in (
+                self._known_train_val_edges(rev_rel),
+                self._test_edges(rev_rel),
+            ):
+                for dr_set in adj.values():
+                    clinical.update(dr_set)
+        return clinical
+
     def rank_drugs_for_disease(
         self,
         disease_idx: int,
         relation: str = "indication",
         top_k: int | None = None,
         exclude_known: bool = False,
+        clinical_only: bool = False,
     ) -> list[dict[str, Any]]:
         if relation not in DD_RELATIONS:
             raise ValueError(
@@ -512,11 +524,14 @@ class TxGNN_Eval:
         excluded: set[int] = set()
         if exclude_known:
             excluded = self._known_train_val_edges(rev_rel).get(disease_idx, set())
+        clinical_drugs = self._clinical_drug_indices() if clinical_only else set()
 
         order = np.argsort(-probs, kind="mergesort")
         results: list[dict[str, Any]] = []
         for drug_idx in order.tolist():
             if drug_idx in excluded:
+                continue
+            if clinical_only and clinical_drugs and drug_idx not in clinical_drugs:
                 continue
             drug_id = idx2id_drug[drug_idx]
             results.append(
@@ -527,6 +542,65 @@ class TxGNN_Eval:
                     "drug_name": id2name_drug.get(drug_id, drug_id),
                     "score": float(probs[drug_idx]),
                     "logit": float(logits[drug_idx]),
+                }
+            )
+            if top_k is not None and len(results) >= top_k:
+                break
+        return results
+
+    def rank_drugs_margin(
+        self,
+        disease_idx: int,
+        top_k: int | None = None,
+        exclude_known: bool = False,
+        clinical_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        num_diseases = self.G.num_nodes["disease"]
+        if not (0 <= disease_idx < num_diseases):
+            raise ValueError(
+                f"disease_idx {disease_idx} out of range [0, {num_diseases})."
+            )
+
+        idx2id_drug, _, id2name_drug, _ = _resolve_entity_maps(
+            self.G, self.mappings, self.df, self.data_dir
+        )
+        h = self._compute_embeddings()
+        ind_probs, ind_logits = self._score_single_disease(
+            h, disease_idx, "rev_indication"
+        )
+        contra_probs, contra_logits = self._score_single_disease(
+            h, disease_idx, "rev_contraindication"
+        )
+        margin_logits = ind_logits - contra_logits
+        net_scores = ind_probs * (1.0 - contra_probs)
+
+        excluded: set[int] = set()
+        if exclude_known:
+            excluded = self._known_train_val_edges("rev_indication").get(
+                disease_idx, set()
+            )
+        clinical_drugs = self._clinical_drug_indices() if clinical_only else set()
+
+        order = np.argsort(-margin_logits, kind="mergesort")
+        results: list[dict[str, Any]] = []
+        for drug_idx in order.tolist():
+            if drug_idx in excluded:
+                continue
+            if clinical_only and clinical_drugs and drug_idx not in clinical_drugs:
+                continue
+            drug_id = idx2id_drug[drug_idx]
+            results.append(
+                {
+                    "rank": len(results) + 1,
+                    "drug_idx": drug_idx,
+                    "drug_id": drug_id,
+                    "drug_name": id2name_drug.get(drug_id, drug_id),
+                    "margin_logit": float(margin_logits[drug_idx]),
+                    "net_score": float(net_scores[drug_idx]),
+                    "indication_score": float(ind_probs[drug_idx]),
+                    "contraindication_score": float(contra_probs[drug_idx]),
+                    "indication_logit": float(ind_logits[drug_idx]),
+                    "contraindication_logit": float(contra_logits[drug_idx]),
                 }
             )
             if top_k is not None and len(results) >= top_k:

@@ -60,6 +60,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--dropout", type=float, default=0.2)
     parser.add_argument("--weight-decay", type=float, default=1e-3)
     parser.add_argument("--dd-mp-dropout", type=float, default=0.5)
+    parser.add_argument(
+        "--neg-sampling-mode",
+        type=str,
+        default="hybrid",
+        choices=["fix_dst", "hybrid"],
+    )
     parser.add_argument("--pretrain-epochs", type=int, default=5)
     parser.add_argument("--pretrain-batch-size", type=int, default=40000)
     parser.add_argument("--pretrain-steps", type=int, default=20)
@@ -160,6 +166,7 @@ def main() -> None:
         f"train_edges={sum(train_graph.num_edges.values()):,} | "
         f"dim={args.feature_dim} | trainable_emb={args.trainable_node_emb} | "
         f"drop={args.dropout} | dd_mp_drop={args.dd_mp_dropout} | "
+        f"neg={args.neg_sampling_mode} | "
         f"mem_cap={mx.get_memory_limit() / (1024**3):.1f} GB",
     )
 
@@ -194,6 +201,7 @@ def main() -> None:
         save_name=output_dir / "val_metrics.json",
         weight_decay=args.weight_decay,
         dd_mp_dropout=args.dd_mp_dropout,
+        neg_sampling_mode=args.neg_sampling_mode,
     )
 
     # Strict zero-shot validation: strip ALL train DD edges incident to val diseases
@@ -298,17 +306,41 @@ def main() -> None:
         json.dump(sim_neighbors, f, indent=2)
 
     ev = tx.evaluator()
-    rankings: dict[str, list[dict[str, Any]]] = {}
+    margin_clinical = ev.rank_drugs_margin(
+        eleazar_idx,
+        top_k=args.top_k,
+        clinical_only=True,
+    )
+    margin_all = ev.rank_drugs_margin(
+        eleazar_idx,
+        top_k=args.top_k,
+        clinical_only=False,
+    )
+    tx.logger.log_margin_ranking_table(
+        f"Eleazar Top {args.top_k} Clinical Candidates — Indication − Contraindication",
+        margin_clinical,
+    )
+
+    rankings_clinical: dict[str, list[dict[str, Any]]] = {}
+    rankings_all: dict[str, list[dict[str, Any]]] = {}
     for rel in ("indication", "contraindication", "off-label use"):
-        top_rows = ev.rank_drugs_for_disease(
+        top_clin = ev.rank_drugs_for_disease(
             eleazar_idx,
             relation=rel,
             top_k=args.top_k,
+            clinical_only=True,
         )
-        rankings[rel] = top_rows
+        top_all = ev.rank_drugs_for_disease(
+            eleazar_idx,
+            relation=rel,
+            top_k=args.top_k,
+            clinical_only=False,
+        )
+        rankings_clinical[rel] = top_clin
+        rankings_all[rel] = top_all
         tx.logger.log_ranking_table(
-            f"Eleazar Top {args.top_k} Drugs — {rel}",
-            top_rows,
+            f"Eleazar Top {args.top_k} Clinical Drugs — {rel}",
+            top_clin,
         )
 
     elapsed_s = time.perf_counter() - t_start
@@ -326,7 +358,10 @@ def main() -> None:
         "elapsed_seconds": elapsed_s,
         "peak_memory_gb": peak_mem_gb,
         "similar_diseases": sim_neighbors,
-        "rankings": rankings,
+        "margin_clinical": margin_clinical,
+        "margin_all": margin_all,
+        "rankings_clinical": rankings_clinical,
+        "rankings_all": rankings_all,
     }
     pred_path = output_dir / "eleazar_predictions.json"
     with open(pred_path, "w", encoding="utf-8") as f:

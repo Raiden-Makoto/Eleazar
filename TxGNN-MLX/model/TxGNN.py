@@ -207,6 +207,48 @@ def _get_lr_float(optimizer: optim.Optimizer) -> float:
     return float(lr.item()) if isinstance(lr, mx.array) else float(lr)
 
 
+_CROSS_NEG_MAP: dict[EdgeType, EdgeType] = {
+    ("drug", "indication", "disease"): ("drug", "contraindication", "disease"),
+    ("disease", "rev_indication", "drug"): ("disease", "rev_contraindication", "drug"),
+    ("drug", "contraindication", "disease"): ("drug", "indication", "disease"),
+    ("disease", "rev_contraindication", "drug"): ("disease", "rev_indication", "drug"),
+}
+
+
+def _sample_hybrid_dd_negatives(
+    g_dd: HeteroGraphData,
+    active_dd: Sequence[EdgeType],
+    fix_sampler: FullGraphNegativeSampler,
+    unif_sampler: FullGraphNegativeSampler,
+    rng: np.random.Generator,
+) -> HeteroGraphData:
+    neg_fix = fix_sampler(g_dd)
+    neg_unif = unif_sampler(g_dd)
+    neg_edges: dict[EdgeType, mx.array] = {}
+    for et in active_dd:
+        parts: list[mx.array] = []
+        if et in neg_fix.edge_index_dict:
+            parts.append(neg_fix.edge_index_dict[et])
+        if et in neg_unif.edge_index_dict:
+            parts.append(neg_unif.edge_index_dict[et])
+        cross_et = _CROSS_NEG_MAP.get(et)
+        if cross_et is not None and cross_et in g_dd.edge_index_dict:
+            cross_ei = g_dd.edge_index_dict[cross_et]
+            n_pos = int(g_dd.edge_index_dict[et].shape[1])
+            n_cross = int(cross_ei.shape[1])
+            if n_cross > 0 and n_pos > 0:
+                if n_cross > n_pos:
+                    idx = rng.choice(n_cross, size=n_pos, replace=False)
+                    parts.append(cross_ei[:, mx.array(idx, dtype=mx.int32)])
+                else:
+                    parts.append(cross_ei)
+        if parts:
+            neg_edges[et] = mx.concatenate(parts, axis=1)
+    return HeteroGraphData(
+        edge_index_dict=neg_edges, num_nodes_dict=dict(g_dd.num_nodes)
+    )
+
+
 class TxGNN:
     G: HeteroGraphData
     data_dir: Path
@@ -607,6 +649,7 @@ class TxGNN:
         save_name: str | Path | None = None,
         weight_decay: float = 1e-2,
         dd_mp_dropout: float = 0.0,
+        neg_sampling_mode: str = "fix_dst",
     ) -> dict[str, Any]:
         model, config = self._ensure_model()
         if isinstance(n_epoch, bool) or n_epoch < 1:
@@ -615,12 +658,31 @@ class TxGNN:
             raise ValueError(f"learning_rate must be > 0, got {learning_rate}")
         if not (0.0 <= dd_mp_dropout < 1.0):
             raise ValueError(f"dd_mp_dropout must be in [0, 1), got {dd_mp_dropout}")
+        if neg_sampling_mode not in ("fix_dst", "hybrid"):
+            raise ValueError(
+                f"neg_sampling_mode must be 'fix_dst' or 'hybrid', got {neg_sampling_mode!r}"
+            )
 
         # Reinitialize decoder relation weights
         model.pred.W = nn.init.glorot_uniform(dtype=mx.float32)(model.pred.W)
         mx.eval(model.pred.W)
 
-        neg_sampler = FullGraphNegativeSampler(self.G, 1, "fix_dst")
+        dd_edges_only = {
+            et: self.G.edge_index_dict[et]
+            for et in self.dd_etypes
+            if et in self.G.edge_index_dict
+            and int(self.G.edge_index_dict[et].shape[1]) > 0
+        }
+        g_dd_only = HeteroGraphData(
+            edge_index_dict=dd_edges_only,
+            num_nodes_dict=dict(self.G.num_nodes),
+        )
+        fix_sampler = FullGraphNegativeSampler(g_dd_only, 1, "fix_dst")
+        unif_sampler = (
+            FullGraphNegativeSampler(g_dd_only, 1, "corrupt_dst")
+            if neg_sampling_mode == "hybrid"
+            else None
+        )
         optimizer = optim.AdamW(learning_rate=learning_rate, weight_decay=weight_decay)
         scheduler = _ReduceLROnPlateau(optimizer, factor=0.8, patience=10)
         dd_set = set(self.dd_etypes)
@@ -632,14 +694,25 @@ class TxGNN:
         loss_val = float("nan")
 
         self.logger.banner(
-            "Finetuning", f"{_get_n_params(model):,} params | {n_epoch} epoch(s)"
+            "Finetuning",
+            f"{_get_n_params(model):,} params | {n_epoch} epoch(s) | neg={neg_sampling_mode}",
         )
 
         with self.logger.progress() as progress:
             task_id = progress.add_task("Finetuning", total=n_epoch)
             for epoch in range(n_epoch):
                 model.train()
-                negative_graph = neg_sampler(self.G)
+                if neg_sampling_mode == "hybrid":
+                    assert unif_sampler is not None
+                    negative_graph = _sample_hybrid_dd_negatives(
+                        g_dd_only,
+                        list(dd_edges_only.keys()),
+                        fix_sampler,
+                        unif_sampler,
+                        rng,
+                    )
+                else:
+                    negative_graph = fix_sampler(g_dd_only)
                 active_train_dd = _active_dd_etypes(
                     self.G, negative_graph, self.dd_etypes
                 )
@@ -696,9 +769,13 @@ class TxGNN:
                         ],
                         axis=0,
                     )
-                    loss = nn.losses.binary_cross_entropy(
-                        logits, labels, with_logits=True
+                    pos_loss = nn.losses.binary_cross_entropy(
+                        pos_score, mx.ones_like(pos_score), with_logits=True
                     )
+                    neg_loss = nn.losses.binary_cross_entropy(
+                        neg_score, mx.zeros_like(neg_score), with_logits=True
+                    )
+                    loss = 0.5 * (pos_loss + neg_loss)
                     return loss, pred_pos, pred_neg, logits, labels
 
                 (loss, pred_score_pos, pred_score_neg, logits, labels), grads = (
