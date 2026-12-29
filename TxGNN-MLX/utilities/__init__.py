@@ -13,12 +13,14 @@ from .MinibatchNegativeSampler import MinibatchNegativeSampler
 from .preprocess_kg import preprocess_kg
 from .similarity_matrix import cosine_similarity
 from .Squeezer import Squeezer
+from .TrainLogger import TrainLogger
 
 __all__ = [
     "CenteredRMSprop",
     "FullGraphNegativeSampler",
     "MinibatchNegativeSampler",
     "Squeezer",
+    "TrainLogger",
     "convert2str",
     "cosine_similarity",
     "create_hetero_graph",

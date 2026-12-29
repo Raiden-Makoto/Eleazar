@@ -7,6 +7,8 @@ import numpy as np  # type: ignore
 from mlx_graphs.data import HeteroGraphData  # type: ignore
 from mlx_graphs.metrics import average_precision_score, roc_auc_score  # type: ignore
 
+from .TrainLogger import TrainLogger
+
 # source: https://github.com/mims-harvard/TxGNN/blob/main/txgnn/utils.py
 
 EdgeType = tuple[str, str, str]
@@ -24,6 +26,7 @@ def evaluate_graphmask(
     penalty_scaling: float,
     mode: str = "validation",
     no_base: bool = False,
+    logger: TrainLogger | None = None,
 ) -> float | tuple[float, dict[str, float]]:
     model.eval()
 
@@ -109,14 +112,6 @@ def evaluate_graphmask(
     bce_upd = float(loss_pred.item())
     bce_ori = float(loss_pred_ori.item())
 
-    print(f"----- {mode} Result -----")
-    print(
-        f"Epoch {epoch}, Mean divergence={g_val:.4f}, mean penalty={f_val:.4f}, "
-        f"bce_update={bce_upd:.4f}, bce_original={bce_ori:.4f}, "
-        f"num_masked_l1={masked_l1:.4f}, num_masked_l2={masked_l2:.4f}"
-    )
-    print("-------------------------------")
-
     test_metrics: dict[str, float] = {}
     if mode == "testing":
         pred_update = np.asarray(updated_predictions)
@@ -128,6 +123,29 @@ def evaluate_graphmask(
         test_metrics["test auprc update"] = average_precision_score(y_, pred_update)
         test_metrics["test %masked_L1"] = masked_l1
         test_metrics["test %masked_L2"] = masked_l2
+
+    if logger is not None:
+        logger.log_metrics(
+            f"graphmask_{mode}",
+            {
+                "divergence": g_val,
+                "penalty": f_val,
+                "bce_update": bce_upd,
+                "bce_original": bce_ori,
+                "masked_l1": masked_l1,
+                "masked_l2": masked_l2,
+                **test_metrics,
+            },
+            epoch=epoch,
+        )
+    else:
+        print(f"----- {mode} Result -----")
+        print(
+            f"Epoch {epoch}, Mean divergence={g_val:.4f}, mean penalty={f_val:.4f}, "
+            f"bce_update={bce_upd:.4f}, bce_original={bce_ori:.4f}, "
+            f"num_masked_l1={masked_l1:.4f}, num_masked_l2={masked_l2:.4f}"
+        )
+        print("-------------------------------")
 
     if mode == "testing":
         return g_val + f_val, test_metrics

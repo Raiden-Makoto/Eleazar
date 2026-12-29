@@ -17,6 +17,7 @@ from mlx_graphs.data import HeteroGraphData  # type: ignore
 from utilities import (
     FullGraphNegativeSampler,
     MinibatchNegativeSampler,
+    TrainLogger,
     convert2str,
     disable_all_gradients,
     evaluate_fb,
@@ -111,14 +112,6 @@ def _snapshot_gate_list(
     if arrays:
         mx.eval(*arrays)
     return snaps
-
-
-def _print_dict(d: dict[EdgeType, float], dd_only: bool = True) -> None:
-    dd_set = set(DD_ETYPES)
-    for k, v in d.items():
-        if dd_only and k not in dd_set:
-            continue
-        print(f"  {k}: {v:.4f}")
 
 
 def _format_metrics_dict(
@@ -229,6 +222,7 @@ class TxGNN:
     df_test: KGTable | None
     disease_rel_types: tuple[str, ...]
     dd_etypes: tuple[EdgeType, ...]
+    logger: TrainLogger
     config: dict[str, Any] | None
     model: HeteroRGCN | None
     best_model: HeteroRGCN | None
@@ -245,6 +239,8 @@ class TxGNN:
         self,
         data: DataLoader,
         seed: int = 0,
+        log_path: str | Path | None = None,
+        verbose: bool = True,
     ) -> None:
         if data.G is None:
             raise ValueError(
@@ -267,6 +263,7 @@ class TxGNN:
 
         self.disease_rel_types = DISEASE_REL_TYPES
         self.dd_etypes = DD_ETYPES
+        self.logger = TrainLogger(log_path=log_path, enabled=verbose)
 
         self.config = None
         self.model = None
@@ -343,7 +340,9 @@ class TxGNN:
         path_length: int = 2,
     ) -> HeteroRGCN:
         if self.no_kg and proto:
-            print("Ablation study on No-KG. No proto learning is used...")
+            self.logger.info(
+                "[yellow]Ablation study on No-KG. No proto learning is used...[/yellow]"
+            )
             proto = False
 
         feat_dict = self.G.node_features_dict
@@ -410,111 +409,145 @@ class TxGNN:
         )
 
         optimizer = optim.AdamW(learning_rate=learning_rate)
-        print(f"Start pre-training with #param: {_get_n_params(model)}")
+        num_steps_per_epoch = (
+            1 if use_full_graph else (max_edges + batch_size - 1) // batch_size  # type: ignore[operator]
+        )
+        self.logger.banner(
+            "Pretraining",
+            f"{_get_n_params(model):,} params | {n_epoch} epoch(s) | "
+            f"{num_steps_per_epoch} step(s)/epoch",
+        )
 
-        for epoch in range(n_epoch):
-            if use_full_graph:
-                assert fg_sampler is not None
-                batches: list[tuple[HeteroGraphData, HeteroGraphData]] = [
-                    (self.G, fg_sampler(self.G))
-                ]
-            else:
-                assert batch_size is not None
-                assert mb_sampler is not None
-                rng = np.random.default_rng(self.seed + epoch)
-                perms = {et: rng.permutation(cnt) for et, cnt in edge_counts.items()}
-                num_steps = (max_edges + batch_size - 1) // batch_size
-                batches = []
-                for s in range(num_steps):
-                    start = s * batch_size
-                    end = start + batch_size
-                    eids_dict: dict[EdgeType, mx.array] = {}
-                    pos_edges: dict[EdgeType, mx.array] = {}
-                    for et, perm in perms.items():
-                        chunk = perm[start:end]
-                        if chunk.size == 0:
-                            continue
-                        chunk_mx = mx.array(chunk, dtype=mx.int32)
-                        eids_dict[et] = chunk_mx
-                        pos_edges[et] = self.G.edge_index_dict[et][:, chunk_mx]
-                    neg_edges = mb_sampler(self.G, eids_dict)
-                    pos_g = HeteroGraphData(
-                        edge_index_dict=pos_edges,
-                        num_nodes_dict=dict(self.G.num_nodes),
-                    )
-                    neg_g = HeteroGraphData(
-                        edge_index_dict=neg_edges,
-                        num_nodes_dict=dict(self.G.num_nodes),
-                    )
-                    batches.append((pos_g, neg_g))
+        with self.logger.progress() as progress:
+            task_id = progress.add_task(
+                "Pretraining", total=n_epoch * num_steps_per_epoch
+            )
+            for epoch in range(n_epoch):
+                if use_full_graph:
+                    assert fg_sampler is not None
+                    batches: list[tuple[HeteroGraphData, HeteroGraphData]] = [
+                        (self.G, fg_sampler(self.G))
+                    ]
+                else:
+                    assert batch_size is not None
+                    assert mb_sampler is not None
+                    rng = np.random.default_rng(self.seed + epoch)
+                    perms = {
+                        et: rng.permutation(cnt) for et, cnt in edge_counts.items()
+                    }
+                    num_steps = (max_edges + batch_size - 1) // batch_size
+                    batches = []
+                    for s in range(num_steps):
+                        start = s * batch_size
+                        end = start + batch_size
+                        eids_dict: dict[EdgeType, mx.array] = {}
+                        pos_edges: dict[EdgeType, mx.array] = {}
+                        for et, perm in perms.items():
+                            chunk = perm[start:end]
+                            if chunk.size == 0:
+                                continue
+                            chunk_mx = mx.array(chunk, dtype=mx.int32)
+                            eids_dict[et] = chunk_mx
+                            pos_edges[et] = self.G.edge_index_dict[et][:, chunk_mx]
+                        neg_edges = mb_sampler(self.G, eids_dict)
+                        pos_g = HeteroGraphData(
+                            edge_index_dict=pos_edges,
+                            num_nodes_dict=dict(self.G.num_nodes),
+                        )
+                        neg_g = HeteroGraphData(
+                            edge_index_dict=neg_edges,
+                            num_nodes_dict=dict(self.G.num_nodes),
+                        )
+                        batches.append((pos_g, neg_g))
 
-            for step, (pos_g, neg_g) in enumerate(batches):
-                model.train()
+                for step, (pos_g, neg_g) in enumerate(batches):
+                    model.train()
 
-                def loss_fn(
-                    m: HeteroRGCN,
-                    _pos_g: HeteroGraphData = pos_g,
-                    _neg_g: HeteroGraphData = neg_g,
-                ) -> tuple[
-                    mx.array,
-                    dict[EdgeType, mx.array],
-                    dict[EdgeType, mx.array],
-                    mx.array,
-                    mx.array,
-                ]:
-                    pred_pos, pred_neg, pos_score, neg_score = m(
-                        self.G,
-                        _neg_g,
-                        eval_pos_G=_pos_g,
-                        pretrain_mode=True,
-                        mode="train",
-                    )
-                    scores = mx.concatenate([pos_score, neg_score], axis=0)
-                    labels = mx.concatenate(
-                        [
-                            mx.ones((int(pos_score.shape[0]),), dtype=mx.float32),
-                            mx.zeros((int(neg_score.shape[0]),), dtype=mx.float32),
-                        ],
-                        axis=0,
-                    )
-                    loss = nn.losses.binary_cross_entropy(
-                        mx.clip(scores, 1e-7, 1.0 - 1e-7),
-                        labels,
-                        with_logits=False,
-                    )
-                    return loss, pred_pos, pred_neg, scores, labels
+                    def loss_fn(
+                        m: HeteroRGCN,
+                        _pos_g: HeteroGraphData = pos_g,
+                        _neg_g: HeteroGraphData = neg_g,
+                    ) -> tuple[
+                        mx.array,
+                        dict[EdgeType, mx.array],
+                        dict[EdgeType, mx.array],
+                        mx.array,
+                        mx.array,
+                    ]:
+                        pred_pos, pred_neg, pos_score, neg_score = m(
+                            self.G,
+                            _neg_g,
+                            eval_pos_G=_pos_g,
+                            pretrain_mode=True,
+                            mode="train",
+                        )
+                        scores = mx.concatenate([pos_score, neg_score], axis=0)
+                        labels = mx.concatenate(
+                            [
+                                mx.ones((int(pos_score.shape[0]),), dtype=mx.float32),
+                                mx.zeros((int(neg_score.shape[0]),), dtype=mx.float32),
+                            ],
+                            axis=0,
+                        )
+                        loss = nn.losses.binary_cross_entropy(
+                            mx.clip(scores, 1e-7, 1.0 - 1e-7),
+                            labels,
+                            with_logits=False,
+                        )
+                        return loss, pred_pos, pred_neg, scores, labels
 
-                (loss, pred_score_pos, pred_score_neg, scores, labels), grads = (
-                    nn.value_and_grad(model, loss_fn)(model)
-                )
-                optimizer.update(model, grads)
-                mx.eval(model.parameters(), optimizer.state, loss, scores, labels)
-
-                loss_val = float(loss.item())
-
-                if step % train_print_per_n == 0:
-                    (
-                        _auroc_rel,
-                        _auprc_rel,
-                        micro_auroc,
-                        micro_auprc,
-                        macro_auroc,
-                        macro_auprc,
-                    ) = get_all_metrics_fb(
-                        pred_score_pos,
-                        pred_score_neg,
-                        scores,
-                        labels,
-                        self.G,
-                        full_mode=True,
+                    (loss, pred_score_pos, pred_score_neg, scores, labels), grads = (
+                        nn.value_and_grad(model, loss_fn)(model)
                     )
+                    optimizer.update(model, grads)
+                    mx.eval(model.parameters(), optimizer.state, loss, scores, labels)
+
+                    loss_val = float(loss.item())
                     lr_val = _get_lr_float(optimizer)
-
-                    print(
-                        f"Epoch: {epoch} Step: {step} LR: {lr_val:.5f} Loss {loss_val:.4f}, "
-                        f"Pretrain Micro AUROC {micro_auroc:.4f} Pretrain Micro AUPRC {micro_auprc:.4f} "
-                        f"Pretrain Macro AUROC {macro_auroc:.4f} Pretrain Macro AUPRC {macro_auprc:.4f}"
+                    progress.update(
+                        task_id,
+                        advance=1,
+                        description=f"Pretrain ep {epoch} loss={loss_val:.4f}",
                     )
+
+                    if step % train_print_per_n == 0:
+                        (
+                            _auroc_rel,
+                            _auprc_rel,
+                            micro_auroc,
+                            micro_auprc,
+                            macro_auroc,
+                            macro_auprc,
+                        ) = get_all_metrics_fb(
+                            pred_score_pos,
+                            pred_score_neg,
+                            scores,
+                            labels,
+                            self.G,
+                            full_mode=True,
+                        )
+                        self.logger.log_metrics(
+                            "pretrain",
+                            {
+                                "lr": lr_val,
+                                "loss": loss_val,
+                                "micro_auroc": micro_auroc,
+                                "micro_auprc": micro_auprc,
+                                "macro_auroc": macro_auroc,
+                                "macro_auprc": macro_auprc,
+                            },
+                            epoch=epoch,
+                            step=step,
+                            show=True,
+                        )
+                    else:
+                        self.logger.log_metrics(
+                            "pretrain",
+                            {"lr": lr_val, "loss": loss_val},
+                            epoch=epoch,
+                            step=step,
+                            show=False,
+                        )
 
         best_clone = self._build_model(config)
         _load_weight_snapshot(best_clone, _snapshot_weights(model))
@@ -544,92 +577,71 @@ class TxGNN:
 
         best_val_acc = -1.0
         best_weights: dict[str, mx.array] | None = None
+        loss_val = float("nan")
 
-        for epoch in range(n_epoch):
-            model.train()
-            negative_graph = neg_sampler(self.G)
-            active_train_dd = _active_dd_etypes(self.G, negative_graph, self.dd_etypes)
+        self.logger.banner(
+            "Finetuning", f"{_get_n_params(model):,} params | {n_epoch} epoch(s)"
+        )
 
-            def loss_fn(
-                m: HeteroRGCN,
-                _neg_g: HeteroGraphData = negative_graph,
-                _dd: list[EdgeType] = active_train_dd,
-            ) -> tuple[
-                mx.array,
-                dict[EdgeType, mx.array],
-                dict[EdgeType, mx.array],
-                mx.array,
-                mx.array,
-            ]:
-                pred_pos, pred_neg, _, _ = m(
-                    self.G, _neg_g, pretrain_mode=False, mode="train"
-                )
-                pos_score = mx.concatenate(
-                    [pred_pos[et].reshape(-1) for et in _dd], axis=0
-                )
-                neg_score = mx.concatenate(
-                    [pred_neg[et].reshape(-1) for et in _dd], axis=0
-                )
-                logits = mx.concatenate([pos_score, neg_score], axis=0)
-                labels = mx.concatenate(
-                    [
-                        mx.ones((int(pos_score.shape[0]),), dtype=mx.float32),
-                        mx.zeros((int(neg_score.shape[0]),), dtype=mx.float32),
-                    ],
-                    axis=0,
-                )
-                loss = nn.losses.binary_cross_entropy(logits, labels, with_logits=True)
-                return loss, pred_pos, pred_neg, logits, labels
-
-            (loss, pred_score_pos, pred_score_neg, logits, labels), grads = (
-                nn.value_and_grad(model, loss_fn)(model)
-            )
-            optimizer.update(model, grads)
-            mx.eval(model.parameters(), optimizer.state, loss, logits, labels)
-
-            loss_val = float(loss.item())
-            lr_val = scheduler.step(loss_val)
-
-            if epoch % train_print_per_n == 0:
-                scores = mx.sigmoid(logits)
-                mx.eval(scores)
-                (
-                    auroc_rel,
-                    auprc_rel,
-                    micro_auroc,
-                    micro_auprc,
-                    macro_auroc,
-                    macro_auprc,
-                ) = get_all_metrics_fb(
-                    pred_score_pos,
-                    pred_score_neg,
-                    scores,
-                    labels,
-                    self.G,
-                    full_mode=True,
+        with self.logger.progress() as progress:
+            task_id = progress.add_task("Finetuning", total=n_epoch)
+            for epoch in range(n_epoch):
+                model.train()
+                negative_graph = neg_sampler(self.G)
+                active_train_dd = _active_dd_etypes(
+                    self.G, negative_graph, self.dd_etypes
                 )
 
-                print(
-                    f"Epoch: {epoch} LR: {lr_val:.5f} Loss {loss_val:.4f}, "
-                    f"Train Micro AUROC {micro_auroc:.4f} Train Micro AUPRC {micro_auprc:.4f} "
-                    f"Train Macro AUROC {macro_auroc:.4f} Train Macro AUPRC {macro_auprc:.4f}"
-                )
-                print("----- AUROC Performance in Each Relation -----")
-                _print_dict(auroc_rel)
-                print("----- AUPRC Performance in Each Relation -----")
-                _print_dict(auprc_rel)
-                print("----------------------------------------------")
+                def loss_fn(
+                    m: HeteroRGCN,
+                    _neg_g: HeteroGraphData = negative_graph,
+                    _dd: list[EdgeType] = active_train_dd,
+                ) -> tuple[
+                    mx.array,
+                    dict[EdgeType, mx.array],
+                    dict[EdgeType, mx.array],
+                    mx.array,
+                    mx.array,
+                ]:
+                    pred_pos, pred_neg, _, _ = m(
+                        self.G, _neg_g, pretrain_mode=False, mode="train"
+                    )
+                    pos_score = mx.concatenate(
+                        [pred_pos[et].reshape(-1) for et in _dd], axis=0
+                    )
+                    neg_score = mx.concatenate(
+                        [pred_neg[et].reshape(-1) for et in _dd], axis=0
+                    )
+                    logits = mx.concatenate([pos_score, neg_score], axis=0)
+                    labels = mx.concatenate(
+                        [
+                            mx.ones((int(pos_score.shape[0]),), dtype=mx.float32),
+                            mx.zeros((int(neg_score.shape[0]),), dtype=mx.float32),
+                        ],
+                        axis=0,
+                    )
+                    loss = nn.losses.binary_cross_entropy(
+                        logits, labels, with_logits=True
+                    )
+                    return loss, pred_pos, pred_neg, logits, labels
 
-            if (
-                epoch % valid_per_n == 0
-                and self.g_valid_pos is not None
-                and self.g_valid_neg is not None
-            ):
-                print("Validation.....")
-                active_valid_dd = _active_dd_etypes(
-                    self.g_valid_pos, self.g_valid_neg, self.dd_etypes
+                (loss, pred_score_pos, pred_score_neg, logits, labels), grads = (
+                    nn.value_and_grad(model, loss_fn)(model)
                 )
-                (
+                optimizer.update(model, grads)
+                mx.eval(model.parameters(), optimizer.state, loss, logits, labels)
+
+                loss_val = float(loss.item())
+                lr_val = scheduler.step(loss_val)
+                progress.update(
+                    task_id,
+                    advance=1,
+                    description=f"Finetune ep {epoch} loss={loss_val:.4f}",
+                )
+
+                if epoch % train_print_per_n == 0:
+                    scores = mx.sigmoid(logits)
+                    mx.eval(scores)
                     (
                         auroc_rel,
                         auprc_rel,
@@ -637,32 +649,94 @@ class TxGNN:
                         micro_auprc,
                         macro_auroc,
                         macro_auprc,
-                    ),
-                    val_loss,
-                ) = evaluate_fb(
-                    model,
-                    self.g_valid_pos,
-                    self.g_valid_neg,
-                    self.G,
-                    active_valid_dd,
-                    mode="valid",
-                )
+                    ) = get_all_metrics_fb(
+                        pred_score_pos,
+                        pred_score_neg,
+                        scores,
+                        labels,
+                        self.G,
+                        full_mode=True,
+                    )
+                    self.logger.log_metrics(
+                        "train",
+                        {
+                            "lr": lr_val,
+                            "loss": loss_val,
+                            "micro_auroc": micro_auroc,
+                            "micro_auprc": micro_auprc,
+                            "macro_auroc": macro_auroc,
+                            "macro_auprc": macro_auprc,
+                        },
+                        epoch=epoch,
+                        show=True,
+                    )
+                    self.logger.log_relation_table(
+                        f"Train Relations (Epoch {epoch})",
+                        auroc_rel,
+                        auprc_rel,
+                        dd_only=True,
+                        dd_etypes=self.dd_etypes,
+                    )
+                else:
+                    self.logger.log_metrics(
+                        "train",
+                        {"lr": lr_val, "loss": loss_val},
+                        epoch=epoch,
+                        show=False,
+                    )
 
-                if best_weights is None or macro_auroc > best_val_acc:
-                    best_val_acc = macro_auroc
-                    best_weights = _snapshot_weights(model)
+                if (
+                    epoch % valid_per_n == 0
+                    and self.g_valid_pos is not None
+                    and self.g_valid_neg is not None
+                ):
+                    active_valid_dd = _active_dd_etypes(
+                        self.g_valid_pos, self.g_valid_neg, self.dd_etypes
+                    )
+                    (
+                        (
+                            auroc_rel,
+                            auprc_rel,
+                            micro_auroc,
+                            micro_auprc,
+                            macro_auroc,
+                            macro_auprc,
+                        ),
+                        val_loss,
+                    ) = evaluate_fb(
+                        model,
+                        self.g_valid_pos,
+                        self.g_valid_neg,
+                        self.G,
+                        active_valid_dd,
+                        mode="valid",
+                    )
 
-                print(
-                    f"Epoch: {epoch} LR: {lr_val:.5f} Validation Loss {val_loss:.4f}, "
-                    f"Validation Micro AUROC {micro_auroc:.4f} Validation Micro AUPRC {micro_auprc:.4f} "
-                    f"Validation Macro AUROC {macro_auroc:.4f} Validation Macro AUPRC {macro_auprc:.4f} "
-                    f"(Best Macro AUROC {best_val_acc:.4f})"
-                )
-                print("----- AUROC Performance in Each Relation -----")
-                _print_dict(auroc_rel)
-                print("----- AUPRC Performance in Each Relation -----")
-                _print_dict(auprc_rel)
-                print("----------------------------------------------")
+                    if best_weights is None or macro_auroc > best_val_acc:
+                        best_val_acc = macro_auroc
+                        best_weights = _snapshot_weights(model)
+
+                    self.logger.log_metrics(
+                        "valid",
+                        {
+                            "lr": lr_val,
+                            "loss": val_loss,
+                            "micro_auroc": micro_auroc,
+                            "micro_auprc": micro_auprc,
+                            "macro_auroc": macro_auroc,
+                            "macro_auprc": macro_auprc,
+                            "best_macro_auroc": best_val_acc,
+                        },
+                        epoch=epoch,
+                        show=True,
+                    )
+                    self.logger.log_relation_table(
+                        f"Validation Relations (Epoch {epoch})",
+                        auroc_rel,
+                        auprc_rel,
+                        dd_only=True,
+                        dd_etypes=self.dd_etypes,
+                    )
 
         final_weights = (
             best_weights if best_weights is not None else _snapshot_weights(model)
@@ -677,7 +751,6 @@ class TxGNN:
         }
 
         if self.g_test_pos is not None and self.g_test_neg is not None:
-            print("Testing...")
             active_test_dd = _active_dd_etypes(
                 self.g_test_pos, self.g_test_neg, self.dd_etypes
             )
@@ -702,10 +775,22 @@ class TxGNN:
                 return_embed=True,
                 mode="test",
             )
-            print(
-                f"Testing Loss {test_loss:.4f} Testing Micro AUROC {micro_auroc:.4f} "
-                f"Testing Micro AUPRC {micro_auprc:.4f} Testing Macro AUROC {macro_auroc:.4f} "
-                f"Testing Macro AUPRC {macro_auprc:.4f}"
+            self.logger.log_metrics(
+                "test",
+                {
+                    "loss": test_loss,
+                    "micro_auroc": micro_auroc,
+                    "micro_auprc": micro_auprc,
+                    "macro_auroc": macro_auroc,
+                    "macro_auprc": macro_auprc,
+                },
+                show=True,
+            )
+            self.logger.log_relation_table(
+                "Test Relations",
+                auroc_rel,
+                auprc_rel,
+                dd_only=False,
             )
 
             log_dict = _format_metrics_dict(
@@ -738,12 +823,6 @@ class TxGNN:
                 else:
                     with open(save_path, "wb") as f:
                         pickle.dump(log_dict, f)
-
-            print("----- AUROC Performance in Each Relation -----")
-            _print_dict(auroc_rel, dd_only=False)
-            print("----- AUPRC Performance in Each Relation -----")
-            _print_dict(auprc_rel, dd_only=False)
-            print("----------------------------------------------")
 
         return summary
 
@@ -926,7 +1005,7 @@ class TxGNN:
             base_weights = _snapshot_weights(self.best_model)
             self.graphmask_model = self._build_graphmask_model(base_weights, gm_config)
         else:
-            print("Training from checkpoint/pretrained model...")
+            self.logger.info("Training from checkpoint/pretrained model...")
             assert self.graphmask_config is not None
 
         gm = self.graphmask_model
@@ -947,149 +1026,180 @@ class TxGNN:
         best_gm_weights: dict[str, mx.array] | None = None
         last_epoch = 0
 
+        self.logger.banner(
+            "GraphMask Training",
+            f"relation={norm_rel} | {epochs_per_layer} epoch(s)/layer",
+        )
+
         for layer in reversed(range(gm.count_layers())):
             gm.enable_layer(layer)
             optimizer.init(gm.trainable_parameters())
 
-            for epoch in range(epochs_per_layer):
-                last_epoch = epoch
-                gm.train()
-                neg_graph = neg_sampler(self.G)
+            with self.logger.progress() as progress:
+                task_id = progress.add_task(
+                    f"GraphMask layer {layer}", total=epochs_per_layer
+                )
+                for epoch in range(epochs_per_layer):
+                    last_epoch = epoch
+                    gm.train()
+                    neg_graph = neg_sampler(self.G)
 
-                orig_pos, orig_neg, _, _ = gm.graphmask_forward(
-                    self.G,
-                    self.G,
-                    neg_graph,
-                    graphmask_mode=False,
-                    only_relation=norm_rel,
-                    no_base=no_base,
-                )
-                orig_pos_cat = mx.concatenate(
-                    [orig_pos[et].reshape(-1) for et in etypes_train], axis=0
-                )
-                orig_neg_cat = mx.concatenate(
-                    [orig_neg[et].reshape(-1) for et in etypes_train], axis=0
-                )
-                original_predictions = mx.stop_gradient(
-                    mx.sigmoid(mx.concatenate([orig_pos_cat, orig_neg_cat], axis=0))
-                )
-                labels = mx.concatenate(
-                    [
-                        mx.ones((int(orig_pos_cat.shape[0]),), dtype=mx.float32),
-                        mx.zeros((int(orig_neg_cat.shape[0]),), dtype=mx.float32),
-                    ],
-                    axis=0,
-                )
-                loss_pred_ori = nn.losses.binary_cross_entropy(
-                    mx.clip(original_predictions, 1e-7, 1.0 - 1e-7),
-                    labels,
-                    with_logits=False,
-                )
-
-                def gm_loss_fn(
-                    _neg_g: HeteroGraphData = neg_graph,
-                    _orig_p: mx.array = original_predictions,
-                ) -> tuple[
-                    mx.array,
-                    mx.array,
-                    tuple[mx.array, mx.array, mx.array, mx.array],
-                ]:
-                    upd_pos, upd_neg, penalty, num_masked = gm.graphmask_forward(
+                    orig_pos, orig_neg, _, _ = gm.graphmask_forward(
                         self.G,
                         self.G,
-                        _neg_g,
-                        graphmask_mode=True,
+                        neg_graph,
+                        graphmask_mode=False,
                         only_relation=norm_rel,
                         no_base=no_base,
                     )
-                    upd_pos_cat = mx.concatenate(
-                        [upd_pos[et].reshape(-1) for et in etypes_train], axis=0
+                    orig_pos_cat = mx.concatenate(
+                        [orig_pos[et].reshape(-1) for et in etypes_train], axis=0
                     )
-                    upd_neg_cat = mx.concatenate(
-                        [upd_neg[et].reshape(-1) for et in etypes_train], axis=0
+                    orig_neg_cat = mx.concatenate(
+                        [orig_neg[et].reshape(-1) for et in etypes_train], axis=0
                     )
-                    updated_predictions = mx.sigmoid(
-                        mx.concatenate([upd_pos_cat, upd_neg_cat], axis=0)
+                    original_predictions = mx.stop_gradient(
+                        mx.sigmoid(mx.concatenate([orig_pos_cat, orig_neg_cat], axis=0))
                     )
-                    divergence = nn.losses.mse_loss(_orig_p, updated_predictions)
-                    f = penalty * penalty_scaling
-                    g = mx.maximum(divergence - allowance, 0.0).mean()
-                    return (
-                        f,
-                        g,
-                        (divergence, updated_predictions, num_masked[0], num_masked[1]),
+                    labels = mx.concatenate(
+                        [
+                            mx.ones((int(orig_pos_cat.shape[0]),), dtype=mx.float32),
+                            mx.zeros((int(orig_neg_cat.shape[0]),), dtype=mx.float32),
+                        ],
+                        axis=0,
+                    )
+                    loss_pred_ori = nn.losses.binary_cross_entropy(
+                        mx.clip(original_predictions, 1e-7, 1.0 - 1e-7),
+                        labels,
+                        with_logits=False,
                     )
 
-                (
-                    loss_gm,
-                    f_gm,
-                    g_gm,
-                    (divergence, updated_predictions, masked_l1, masked_l2),
-                ) = lagrangian_optimization.update(gm, gm_loss_fn)
+                    def gm_loss_fn(
+                        _neg_g: HeteroGraphData = neg_graph,
+                        _orig_p: mx.array = original_predictions,
+                    ) -> tuple[
+                        mx.array,
+                        mx.array,
+                        tuple[mx.array, mx.array, mx.array, mx.array],
+                    ]:
+                        upd_pos, upd_neg, penalty, num_masked = gm.graphmask_forward(
+                            self.G,
+                            self.G,
+                            _neg_g,
+                            graphmask_mode=True,
+                            only_relation=norm_rel,
+                            no_base=no_base,
+                        )
+                        upd_pos_cat = mx.concatenate(
+                            [upd_pos[et].reshape(-1) for et in etypes_train], axis=0
+                        )
+                        upd_neg_cat = mx.concatenate(
+                            [upd_neg[et].reshape(-1) for et in etypes_train], axis=0
+                        )
+                        updated_predictions = mx.sigmoid(
+                            mx.concatenate([upd_pos_cat, upd_neg_cat], axis=0)
+                        )
+                        divergence = nn.losses.mse_loss(_orig_p, updated_predictions)
+                        f = penalty * penalty_scaling
+                        g = mx.maximum(divergence - allowance, 0.0).mean()
+                        return (
+                            f,
+                            g,
+                            (
+                                divergence,
+                                updated_predictions,
+                                num_masked[0],
+                                num_masked[1],
+                            ),
+                        )
 
-                loss_pred = nn.losses.binary_cross_entropy(
-                    mx.clip(updated_predictions, 1e-7, 1.0 - 1e-7),
-                    labels,
-                    with_logits=False,
-                )
+                    (
+                        loss_gm,
+                        f_gm,
+                        g_gm,
+                        (divergence, updated_predictions, masked_l1, masked_l2),
+                    ) = lagrangian_optimization.update(gm, gm_loss_fn)
 
-                mx.eval(
-                    gm.parameters(),
-                    optimizer.state,
-                    lagrangian_optimization.optimizer_alpha.state,
-                    lagrangian_optimization.alpha,
-                    loss_gm,
-                    f_gm,
-                    g_gm,
-                    divergence,
-                    loss_pred,
-                    loss_pred_ori,
-                    masked_l1,
-                    masked_l2,
-                )
-
-                f_moving_average.register(float(f_gm.item()))
-                g_moving_average.register(float(divergence.mean().item()))
-
-                frac_l1 = (
-                    float(masked_l1.item()) / total_edges if total_edges > 0 else 0.0
-                )
-                frac_l2 = (
-                    float(masked_l2.item()) / total_edges if total_edges > 0 else 0.0
-                )
-                bce_upd = float(loss_pred.item())
-                bce_ori = float(loss_pred_ori.item())
-
-                print(
-                    f"Running epoch {epoch} of GraphMask training. "
-                    f"Mean divergence={g_moving_average.get_value():.4f}, "
-                    f"mean penalty={f_moving_average.get_value():.4f}, "
-                    f"bce_update={bce_upd:.4f}, bce_original={bce_ori:.4f}, "
-                    f"num_masked_l1={frac_l1:.4f}, num_masked_l2={frac_l2:.4f}"
-                )
-
-                if (
-                    epoch % valid_per_n == 0
-                    and self.g_valid_pos is not None
-                    and self.g_valid_neg is not None
-                ):
-                    loss_sum = evaluate_graphmask(
-                        gm,
-                        self.G,
-                        self.g_valid_pos,
-                        self.g_valid_neg,
-                        norm_rel,
-                        epoch,
-                        etypes_train=etypes_train,
-                        allowance=allowance,
-                        penalty_scaling=penalty_scaling,
-                        mode="validation",
-                        no_base=no_base,
+                    loss_pred = nn.losses.binary_cross_entropy(
+                        mx.clip(updated_predictions, 1e-7, 1.0 - 1e-7),
+                        labels,
+                        with_logits=False,
                     )
-                    assert isinstance(loss_sum, float)
-                    if best_gm_weights is None or loss_sum < best_loss_sum:
-                        best_loss_sum = loss_sum
-                        best_gm_weights = _snapshot_weights(gm)
+
+                    mx.eval(
+                        gm.parameters(),
+                        optimizer.state,
+                        lagrangian_optimization.optimizer_alpha.state,
+                        lagrangian_optimization.alpha,
+                        loss_gm,
+                        f_gm,
+                        g_gm,
+                        divergence,
+                        loss_pred,
+                        loss_pred_ori,
+                        masked_l1,
+                        masked_l2,
+                    )
+
+                    f_moving_average.register(float(f_gm.item()))
+                    g_moving_average.register(float(divergence.mean().item()))
+
+                    frac_l1 = (
+                        float(masked_l1.item()) / total_edges
+                        if total_edges > 0
+                        else 0.0
+                    )
+                    frac_l2 = (
+                        float(masked_l2.item()) / total_edges
+                        if total_edges > 0
+                        else 0.0
+                    )
+                    bce_upd = float(loss_pred.item())
+                    bce_ori = float(loss_pred_ori.item())
+
+                    progress.update(
+                        task_id,
+                        advance=1,
+                        description=f"GraphMask L{layer} ep {epoch} pen={f_moving_average.get_value():.4f}",
+                    )
+                    self.logger.log_metrics(
+                        "graphmask_train",
+                        {
+                            "layer": layer,
+                            "divergence": g_moving_average.get_value(),
+                            "penalty": f_moving_average.get_value(),
+                            "bce_update": bce_upd,
+                            "bce_original": bce_ori,
+                            "masked_l1": frac_l1,
+                            "masked_l2": frac_l2,
+                        },
+                        epoch=epoch,
+                        show=True,
+                    )
+
+                    if (
+                        epoch % valid_per_n == 0
+                        and self.g_valid_pos is not None
+                        and self.g_valid_neg is not None
+                    ):
+                        loss_sum = evaluate_graphmask(
+                            gm,
+                            self.G,
+                            self.g_valid_pos,
+                            self.g_valid_neg,
+                            norm_rel,
+                            epoch,
+                            etypes_train=etypes_train,
+                            allowance=allowance,
+                            penalty_scaling=penalty_scaling,
+                            mode="validation",
+                            no_base=no_base,
+                            logger=self.logger,
+                        )
+                        assert isinstance(loss_sum, float)
+                        if best_gm_weights is None or loss_sum < best_loss_sum:
+                            best_loss_sum = loss_sum
+                            best_gm_weights = _snapshot_weights(gm)
 
         final_gm_weights = (
             best_gm_weights if best_gm_weights is not None else _snapshot_weights(gm)
@@ -1115,6 +1225,7 @@ class TxGNN:
                 penalty_scaling=penalty_scaling,
                 mode="testing",
                 no_base=no_base,
+                logger=self.logger,
             )
             assert isinstance(result, tuple)
             _, metrics = result
