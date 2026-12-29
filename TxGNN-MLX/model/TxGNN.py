@@ -336,6 +336,8 @@ class TxGNN:
             walk_mode=config["walk_mode"],
             path_length=config["path_length"],
             exp_lambda=config["exp_lambda"],
+            trainable_node_emb=config.get("trainable_node_emb", False),
+            dropout=config.get("dropout", 0.0),
         )
 
     def _ensure_model(self) -> tuple[HeteroRGCN, dict[str, Any]]:
@@ -357,6 +359,8 @@ class TxGNN:
         num_walks: int = 200,
         walk_mode: str = "bit",
         path_length: int = 2,
+        trainable_node_emb: bool = False,
+        dropout: float = 0.0,
     ) -> HeteroRGCN:
         if self.no_kg and proto:
             self.logger.info(
@@ -386,6 +390,8 @@ class TxGNN:
             "num_walks": num_walks,
             "walk_mode": walk_mode,
             "path_length": path_length,
+            "trainable_node_emb": trainable_node_emb,
+            "dropout": dropout,
         }
         self.model = self._build_model(self.config)
         self.best_model = self.model
@@ -398,6 +404,7 @@ class TxGNN:
         batch_size: int | None = 1024,
         train_print_per_n: int = 20,
         max_steps_per_epoch: int | None = None,
+        weight_decay: float = 1e-2,
     ) -> None:
         model, config = self._ensure_model()
         if self.no_kg:
@@ -434,7 +441,7 @@ class TxGNN:
             FullGraphNegativeSampler(self.G, 1, "fix_dst") if use_full_graph else None
         )
 
-        optimizer = optim.AdamW(learning_rate=learning_rate)
+        optimizer = optim.AdamW(learning_rate=learning_rate, weight_decay=weight_decay)
         if use_full_graph:
             num_steps_per_epoch = 1
         else:
@@ -598,22 +605,29 @@ class TxGNN:
         train_print_per_n: int = 5,
         valid_per_n: int = 25,
         save_name: str | Path | None = None,
+        weight_decay: float = 1e-2,
+        dd_mp_dropout: float = 0.0,
     ) -> dict[str, Any]:
         model, config = self._ensure_model()
         if isinstance(n_epoch, bool) or n_epoch < 1:
             raise ValueError(f"n_epoch must be >= 1, got {n_epoch}")
         if learning_rate <= 0:
             raise ValueError(f"learning_rate must be > 0, got {learning_rate}")
+        if not (0.0 <= dd_mp_dropout < 1.0):
+            raise ValueError(f"dd_mp_dropout must be in [0, 1), got {dd_mp_dropout}")
 
         # Reinitialize decoder relation weights
         model.pred.W = nn.init.glorot_uniform(dtype=mx.float32)(model.pred.W)
         mx.eval(model.pred.W)
 
         neg_sampler = FullGraphNegativeSampler(self.G, 1, "fix_dst")
-        optimizer = optim.AdamW(learning_rate=learning_rate)
+        optimizer = optim.AdamW(learning_rate=learning_rate, weight_decay=weight_decay)
         scheduler = _ReduceLROnPlateau(optimizer, factor=0.8, patience=10)
+        dd_set = set(self.dd_etypes)
+        rng = np.random.default_rng(self.seed)
 
         best_val_acc = -1.0
+        best_val_epoch = -1
         best_weights: dict[str, mx.array] | None = None
         loss_val = float("nan")
 
@@ -630,8 +644,28 @@ class TxGNN:
                     self.G, negative_graph, self.dd_etypes
                 )
 
+                if dd_mp_dropout > 0.0:
+                    mp_edges: dict[EdgeType, mx.array] = {}
+                    for et in self.G.edge_types:
+                        ei = self.G.edge_index_dict[et]
+                        if et in dd_set and int(ei.shape[1]) > 1:
+                            n_e = int(ei.shape[1])
+                            n_keep = max(1, int(round(n_e * (1.0 - dd_mp_dropout))))
+                            keep_idx = rng.choice(n_e, size=n_keep, replace=False)
+                            mp_edges[et] = ei[:, mx.array(keep_idx, dtype=mx.int32)]
+                        else:
+                            mp_edges[et] = ei
+                    g_mp = HeteroGraphData(
+                        edge_index_dict=mp_edges,
+                        num_nodes_dict=dict(self.G.num_nodes),
+                        node_features_dict=self.G.node_features_dict,
+                    )
+                else:
+                    g_mp = self.G
+
                 def loss_fn(
                     m: HeteroRGCN,
+                    _g_mp: HeteroGraphData = g_mp,
                     _neg_g: HeteroGraphData = negative_graph,
                     _dd: list[EdgeType] = active_train_dd,
                 ) -> tuple[
@@ -642,7 +676,11 @@ class TxGNN:
                     mx.array,
                 ]:
                     pred_pos, pred_neg, _, _ = m(
-                        self.G, _neg_g, pretrain_mode=False, mode="train"
+                        _g_mp,
+                        _neg_g,
+                        eval_pos_G=self.G,
+                        pretrain_mode=False,
+                        mode="train",
                     )
                     pos_score = mx.concatenate(
                         [pred_pos[et].reshape(-1) for et in _dd], axis=0
@@ -724,7 +762,7 @@ class TxGNN:
                     )
 
                 if (
-                    epoch % valid_per_n == 0
+                    (epoch % valid_per_n == 0 or epoch == n_epoch - 1)
                     and self.g_valid_pos is not None
                     and self.g_valid_neg is not None
                 ):
@@ -752,6 +790,7 @@ class TxGNN:
 
                     if best_weights is None or macro_auroc > best_val_acc:
                         best_val_acc = macro_auroc
+                        best_val_epoch = epoch
                         best_weights = _snapshot_weights(model)
 
                     self.logger.log_metrics(
@@ -785,6 +824,7 @@ class TxGNN:
 
         summary: dict[str, Any] = {
             "best_val_macro_auroc": best_val_acc,
+            "best_val_epoch": best_val_epoch,
             "final_train_loss": loss_val,
         }
 

@@ -31,6 +31,9 @@ class HeteroRGCN(nn.Module):
     attention: bool
     hidden_size: int
     out_size: int
+    trainable_node_emb: bool
+    node_emb: dict[str, mx.array] | None
+    dropout: nn.Dropout | None
     gates_all: dict[str, list[nn.Sequential]] | None
     baselines_all: dict[str, list[_BaselineVector]] | None
 
@@ -49,8 +52,13 @@ class HeteroRGCN(nn.Module):
         walk_mode: str = "bit",
         path_length: int = 2,
         exp_lambda: float = 0.7,
+        trainable_node_emb: bool = False,
+        dropout: float = 0.0,
     ) -> None:
         super().__init__()
+        if not (0.0 <= dropout < 1.0):
+            raise ValueError(f"dropout must be in [0, 1), got {dropout}")
+
         etypes = list(dict.fromkeys(et[1] for et in G.edge_types))
         if not etypes:
             raise ValueError("Graph G must contain at least one edge type")
@@ -80,6 +88,16 @@ class HeteroRGCN(nn.Module):
         self.attention = attention
         self.hidden_size = hidden_size
         self.out_size = out_size
+        self.trainable_node_emb = trainable_node_emb
+        if trainable_node_emb:
+            scale = 1.0 / math.sqrt(in_size)
+            self.node_emb = {
+                nt: mx.random.normal((cnt, in_size), dtype=mx.float32) * scale
+                for nt, cnt in sorted(G.num_nodes.items())
+            }
+        else:
+            self.node_emb = None
+        self.dropout = nn.Dropout(dropout) if dropout > 0.0 else None
         self._etypes = etypes
         self.gates_all = None
         self.baselines_all = None
@@ -108,17 +126,25 @@ class HeteroRGCN(nn.Module):
     ]:
         if len(blocks) != 2:
             raise ValueError(f"Expected 2 blocks, got {len(blocks)}")
-        input_dict = blocks[0].node_features_dict
+        input_dict = (
+            blocks[0].node_features_dict
+            if blocks[0].node_features_dict is not None
+            else self.node_emb
+        )
         if input_dict is None:
-            raise ValueError("blocks[0].node_features_dict must be set")
+            raise ValueError("blocks[0].node_features_dict or node_emb must be set")
 
         if self.attention:
             h_dict, _ = self.layer1(blocks[0], input_dict)
             h_dict = {k: nn.leaky_relu(v) for k, v in h_dict.items()}
+            if self.dropout is not None:
+                h_dict = {k: self.dropout(v) for k, v in h_dict.items()}
             h, _ = self.layer2(blocks[1], h_dict)
         else:
             h_dict = self.layer1(blocks[0], input_dict)
             h_dict = {k: nn.leaky_relu(v) for k, v in h_dict.items()}
+            if self.dropout is not None:
+                h_dict = {k: self.dropout(v) for k, v in h_dict.items()}
             h = self.layer2(blocks[1], h_dict)
 
         scores_pos, out_pos = self.pred(
@@ -149,15 +175,19 @@ class HeteroRGCN(nn.Module):
         mode: str = "train",
         pretrain_mode: bool = False,
     ):
-        input_dict = G.node_features_dict
+        input_dict = (
+            self.node_emb if self.node_emb is not None else G.node_features_dict
+        )
         if input_dict is None:
-            raise ValueError("G.node_features_dict must be set")
+            raise ValueError("G.node_features_dict or node_emb must be set")
 
         if self.attention:
             assert isinstance(self.layer1, AttentionHeteroRGCNLayer)
             assert isinstance(self.layer2, AttentionHeteroRGCNLayer)
             h_dict, a_dict_l1 = self.layer1(G, input_dict, return_att=return_att)
             h_dict = {k: nn.leaky_relu(v) for k, v in h_dict.items()}
+            if self.dropout is not None:
+                h_dict = {k: self.dropout(v) for k, v in h_dict.items()}
             h, a_dict_l2 = self.layer2(G, h_dict, return_att=return_att)
         else:
             if return_att:
@@ -166,6 +196,8 @@ class HeteroRGCN(nn.Module):
             assert isinstance(self.layer2, HeteroRGCNLayer)
             h_dict = self.layer1(G, input_dict)
             h_dict = {k: nn.leaky_relu(v) for k, v in h_dict.items()}
+            if self.dropout is not None:
+                h_dict = {k: self.dropout(v) for k, v in h_dict.items()}
             h = self.layer2(G, h_dict)
 
         if return_h:
@@ -206,9 +238,11 @@ class HeteroRGCN(nn.Module):
             raise NotImplementedError(
                 "graphmask_forward is only supported for non-attention HeteroRGCN"
             )
-        input_dict = G.node_features_dict
+        input_dict = (
+            self.node_emb if self.node_emb is not None else G.node_features_dict
+        )
         if input_dict is None:
-            raise ValueError("G.node_features_dict must be set")
+            raise ValueError("G.node_features_dict or node_emb must be set")
 
         assert isinstance(self.layer1, HeteroRGCNLayer)
         assert isinstance(self.layer2, HeteroRGCNLayer)
