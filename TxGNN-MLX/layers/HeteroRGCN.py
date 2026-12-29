@@ -200,7 +200,7 @@ class HeteroRGCN(nn.Module):
         dict[EdgeType, mx.array],
         dict[EdgeType, mx.array],
         mx.array,
-        list[int],
+        list[mx.array],
     ]:
         if self.attention:
             raise NotImplementedError(

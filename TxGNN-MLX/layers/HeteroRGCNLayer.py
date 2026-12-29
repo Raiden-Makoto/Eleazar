@@ -110,7 +110,7 @@ class HeteroRGCNLayer(nn.Module):
         graphmask_mode: bool = False,
         return_gates: bool = False,
         no_base: bool = False,
-    ) -> tuple[dict[str, mx.array], mx.array, int]:
+    ) -> tuple[dict[str, mx.array], mx.array, mx.array]:
         if graphmask_mode and (
             self._gate is None or self._baseline is None or self._layer is None
         ):
@@ -137,7 +137,7 @@ class HeteroRGCNLayer(nn.Module):
             for ntype, count in num_nodes.items()
         }
         penalties: list[mx.array] = []
-        num_masked = 0
+        num_masked = mx.array(0, dtype=mx.int32)
 
         if return_gates:
             self._gate_storage = {}
@@ -162,7 +162,9 @@ class HeteroRGCNLayer(nn.Module):
                     self._layer
                 ]([src_h, dst_h])
                 penalties.append(penalty)
-                num_masked += int(mx.sum(gate.reshape(-1) != 1).item())
+                num_masked = num_masked + mx.sum(
+                    mx.stop_gradient(gate).reshape(-1) != 1
+                ).astype(mx.int32)
 
                 gate_col = mx.expand_dims(gate, axis=-1)
                 if no_base:

@@ -72,10 +72,12 @@ class LagrangianOptimization:
     def update(
         self,
         model: nn.Module,
-        loss_fn: Callable[..., tuple[mx.array, mx.array]],
+        loss_fn: Callable[
+            ..., tuple[mx.array, mx.array] | tuple[mx.array, mx.array, Any]
+        ],
         *args: Any,
         **kwargs: Any,
-    ) -> tuple[mx.array, mx.array, mx.array]:
+    ) -> tuple[mx.array, mx.array, mx.array] | tuple[mx.array, mx.array, mx.array, Any]:
         """
         Compute L(x, alpha) = f(x) + softplus(alpha) * g(x), minimizing w.r.t.
         model parameters and maximizing w.r.t. alpha.
@@ -86,15 +88,23 @@ class LagrangianOptimization:
             alpha: mx.array,
             *fn_args: Any,
             **fn_kwargs: Any,
-        ) -> tuple[mx.array, mx.array, mx.array]:
+        ) -> (
+            tuple[mx.array, mx.array, mx.array]
+            | tuple[mx.array, mx.array, mx.array, Any]
+        ):
             model.update(params)
-            f, g = loss_fn(*fn_args, **fn_kwargs)
+            out = loss_fn(*fn_args, **fn_kwargs)
+            if len(out) == 3:
+                f, g, aux = out
+                loss = f + nn.softplus(alpha) * g
+                return loss, f, g, aux
+            f, g = out
             loss = f + nn.softplus(alpha) * g
             return loss, f, g
 
-        (loss, f, g), (model_grads, alpha_grad) = mx.value_and_grad(
-            inner_fn, argnums=(0, 1)
-        )(model.trainable_parameters(), self.alpha, *args, **kwargs)
+        result, (model_grads, alpha_grad) = mx.value_and_grad(inner_fn, argnums=(0, 1))(
+            model.trainable_parameters(), self.alpha, *args, **kwargs
+        )
 
         if self.batch_size_multiplier is not None and self.batch_size_multiplier > 1:
             if self._accum_model_grads is None or self._accum_alpha_grad is None:
@@ -114,4 +124,4 @@ class LagrangianOptimization:
         else:
             self._apply_step(model, model_grads, alpha_grad)
 
-        return loss, f, g
+        return result

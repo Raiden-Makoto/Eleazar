@@ -81,12 +81,30 @@ def evaluate_graphmask(
     _g = mx.maximum(loss - allowance, 0.0).mean()
 
     mx.eval(
-        original_predictions, updated_predictions, loss_pred, loss_pred_ori, loss, f, _g
+        original_predictions,
+        updated_predictions,
+        loss_pred,
+        loss_pred_ori,
+        loss,
+        f,
+        _g,
+        num_masked[0],
+        num_masked[1],
     )
 
     total_edges = sum(G.num_edges.values())
-    masked_l1 = float(num_masked[0]) / total_edges if total_edges > 0 else 0.0
-    masked_l2 = float(num_masked[1]) / total_edges if total_edges > 0 else 0.0
+    raw_m0 = (
+        float(num_masked[0].item())
+        if isinstance(num_masked[0], mx.array)
+        else float(num_masked[0])
+    )
+    raw_m1 = (
+        float(num_masked[1].item())
+        if isinstance(num_masked[1], mx.array)
+        else float(num_masked[1])
+    )
+    masked_l1 = raw_m0 / total_edges if total_edges > 0 else 0.0
+    masked_l2 = raw_m1 / total_edges if total_edges > 0 else 0.0
 
     g_val = float(loss.mean().item())
     f_val = float(f.item()) if isinstance(f, mx.array) else float(f)

@@ -194,6 +194,7 @@ def _aggregate_proto(
         k_eff = min(k, num_keys)
         order = mx.argsort(-sim, axis=1)[:, :k_eff]
 
+    order = mx.stop_gradient(order)
     coef = mx.take_along_axis(sim, order, axis=1)
     coef_norm = mx.maximum(mx.sum(mx.abs(coef), axis=1, keepdims=True), 1e-12)
     coef = coef / coef_norm
@@ -585,3 +586,76 @@ class DistMultPredictor(nn.Module):
 
         cat = mx.concatenate(s_l, axis=0) if s_l else mx.zeros((0,), dtype=mx.float32)
         return scores, cat
+
+    def get_similar_diseases(
+        self,
+        etype: EdgeType,
+        query_ids: Sequence[int] | None = None,
+        k: int = 5,
+        h_disease: mx.array | None = None,
+    ) -> dict[int, list[tuple[int, float]]]:
+        if not self.proto:
+            raise RuntimeError("get_similar_diseases() requires proto=True.")
+        if isinstance(k, bool) or k < 1:
+            raise ValueError(f"k must be an integer >= 1, got {k}")
+
+        src_t, _, dst_t = etype
+        if src_t != "disease" and dst_t != "disease":
+            raise ValueError(f"etype {etype} does not involve 'disease' nodes.")
+
+        if self.sim_measure in _PROFILE_MEASURES:
+            key_ids = self._key_ids_etypes.get(etype, [])
+            if not key_ids:
+                raise ValueError(f"No disease keys found for edge type {etype}.")
+            q_ids = list(key_ids) if query_ids is None else [int(q) for q in query_ids]
+            if not q_ids:
+                return {}
+
+            cached_map = self._diseaseid2id_etypes.get(etype)
+            if (
+                cached_map is not None
+                and etype in self._sim_all_etypes
+                and all(qid in cached_map for qid in q_ids)
+            ):
+                row_idx = mx.array([cached_map[qid] for qid in q_ids], dtype=mx.int32)
+                sim = self._sim_all_etypes[etype][row_idx]
+            else:
+                for qid in q_ids:
+                    self._ensure_profile(qid)
+                sim = _sparse_cosine_similarity(q_ids, key_ids, self._profiles_cache)
+        else:
+            if h_disease is None:
+                raise ValueError(
+                    "h_disease embeddings are required when sim_measure='embedding'."
+                )
+            deg_pair = self._deg_in_G.get(etype)
+            if deg_pair is None:
+                raise ValueError(f"No degree information found for edge type {etype}.")
+            d_side = 0 if src_t == "disease" else 1
+            key_ids = np.flatnonzero(deg_pair[d_side] > 0).tolist()
+            if not key_ids:
+                raise ValueError(f"No disease keys found for edge type {etype}.")
+            q_ids = list(key_ids) if query_ids is None else [int(q) for q in query_ids]
+            if not q_ids:
+                return {}
+            q_idx = mx.array(q_ids, dtype=mx.int32)
+            k_idx = mx.array(key_ids, dtype=mx.int32)
+            sim = cosine_similarity(h_disease[q_idx], h_disease[k_idx])
+
+        mx.eval(sim)
+        sim_np = np.asarray(sim, dtype=np.float32)
+
+        results: dict[int, list[tuple[int, float]]] = {}
+        for row_i, qid in enumerate(q_ids):
+            scores_row = sim_np[row_i]
+            order = np.argsort(-scores_row, kind="mergesort")
+            neighbors: list[tuple[int, float]] = []
+            for col_j in order.tolist():
+                kid = key_ids[col_j]
+                if kid == qid:
+                    continue
+                neighbors.append((kid, float(scores_row[col_j])))
+                if len(neighbors) >= k:
+                    break
+            results[qid] = neighbors
+        return results
