@@ -36,25 +36,30 @@ python -m docking.triage_admet
 Outputs are written to `outputs/eleazar_zeroshot/` (including `graphmask/` and `docking/`).
 
 ## Results
-Single-seed run (`seed=42`, Apple M3 Pro, `626.5s`, `7.37 GB` peak RAM under `12 GB` cap).
+- **Model performance**: Trained in `10m27s` on an Apple M3 Pro (`7.4 GB` peak RAM under the `12 GB` cap, `seed=42`). It reached **`0.906` Macro AUROC** (`0.885` AUPRC) on the 5% validation split and **`0.813` Macro AUROC** (`0.802` AUPRC) on strict zero-shot diseases with no known drug edges.
+- **Real-disease sanity check**: On diseases it can actually be graded against, the model ranks known treatments near the top without collapsing onto high-degree hubs. Cold-start `scleroderma` hit **`0.997` AUROC** (`Aminobenzoic acid` #2, `Bosentan` #3), `Sjögren-Larsson syndrome` surfaced lipid-storage ERTs alongside spasticity and seizure therapies, and Eleazar shared `0.00` top-15 overlap with unrelated conditions (asthma, hypertension, psoriasis, rheumatoid arthritis).
+- **From 90 hits down to 8 viable candidates**: Taking the union of the top 50 `net_score` and `off-label use` hits (`90` drugs), stripping promiscuous hubs and broad immunosuppressants left `23` core candidates. Requiring GraphMask-gated (`> 0.5`) mechanistic paths through Eleazar's gene targets (dropping shallow symptom-overlap and `ALB` carrier shortcuts) narrowed that to `10`. Docking those `10` across `34` `(drug, target)` pairs in `17` verified crystal/AlphaFold pockets (AutoDock Vina `v1.2.7`, `exhaustiveness=32`, `5m03s`) and running ChEMBL/openFDA safety triage left **8 practical drugs** (`3 PASS`, `5 CAUTION`; `Norepinephrine` and `Etidronic acid` failed delivery triage).
 
-- **Validation (95/5)**: `0.9060` Macro AUROC / `0.8850` AUPRC full; `0.8134` Macro AUROC / `0.8017` AUPRC strict zero-shot (`393` diseases, `0` train drug edges).
-- **Top clinical `contraindication`**: `Idoxuridine` (`0.880`), `Sodium phosphate P 32` (`0.793`), `Teceleukin` (`0.768`), `Methoxsalen` (`0.704`), `Daptomycin` (`0.657`).
-- **GraphMask (`indication`)**: masked `93.4%` L1 / `95.2%` L2 edges at `0.867` test AUROC (vs. `0.914` unmasked); strongest retained paths route through `scleroderma` (`Benzoic acid` `0.989`, `Aminobenzoic acid` `0.988`) and `acute intermittent porphyria` (`Hemin` `0.983`).
-- **Sanity check**: held-out clinical `val_ind` mean AUROC `0.938` / R@25 `51.3%` (`176` diseases); cold-start `scleroderma` AUROC `0.997` (`Aminobenzoic acid` #2, `Bosentan` #3), `Sjögren-Larsson syndrome` surfaces lipid ERTs + spasticity/seizure drugs; no degree bias (`Spearman(score, deg_ind) = -0.12`, `0.00` top-15 overlap with unrelated diseases).
+### Top 8 Ranked Candidates
+Ordered by best AutoDock Vina binding affinity (`kcal/mol`; `LE = -affinity / heavy_atoms`):
 
-### Ranked Eleazar Candidates — Mechanistic + 3D Docking (8 / 90)
-`90` top-50 union → `23` pruned core → `10` mechanistically validated → docked across `34` `(drug, target)` pairs (`17` verified receptors, AutoDock Vina `v1.2.7`, `exhaustiveness=32`, `5m03s`; **`9 strong`**, **`1 moderate`**; `LE = -affinity / heavy_atoms`) → ADMET/delivery triage (**`3 PASS`**, **`5 CAUTION`**; `2 FAIL` dropped):
+| Rank | Drug | Best 3D Target | Affinity | Safety | Why It Stands Out / Caveats |
+|---:|---|---|---:|:---:|---|
+| 1 | `Isotretinoin` | `RARA` | `-10.07` (`LE 0.458`) | `CAUTION` | Strongest dock overall (positive-control retinoid pocket) with strong skin reach; FDA teratogenicity boxed warning and mucocutaneous dryness. |
+| 2 | `Beraprost` | `TGFBR1` | `-9.95` (`LE 0.343`) | `CAUTION` | Strong multi-target antifibrotic dock (`TGFBR2 -8.57`, `CYP2C8 -8.53`) with peripheral vascular precedent; approved in East Asia (not US FDA), ~1h half-life. |
+| 3 | `Sulfasalazine` | `TGFBR1` | `-9.07` (`LE 0.324`) | `CAUTION` | Highest TxGNN confidence (`0.956`, `Z=11.24`) and multi-target binding (`TGFBR2 -8.18`, `CHUK -7.80`, `PTGS2 -7.13`); colonic prodrug with rare sulfonamide SJS/neuropathy risk. |
+| 4 | `Riboflavin` | `ALDH3A2` | `-7.83` (`LE 0.290`) | **`PASS`** | Directly docks the Sjögren-Larsson enzyme (`MAOA -6.45` as well); OTC vitamin B2 actively transported to skin and nerves via `RFVT1–3`, essentially non-toxic. |
+| 5 | `Sulfadiazine` | `TGFBR1` | `-6.89` (`LE 0.405`) | `CAUTION` | Clean `TGFBR1`/`TGFBR2` (`-6.75`) binding with oral and topical formulations; carries sulfonamide SJS/TEN skin risk. |
+| 6 | `Acyclovir` | `PCK2` | `-6.53` (`LE 0.408`) | `CAUTION` | Good skin and CSF penetration (`SMAD3 -4.53`); requires renal dosing to avoid rare `9-CMMG` neurotoxicity. |
+| 7 | `Benzoic acid` | `TGFBR2` | `-5.86` (`LE 0.651`) | **`PASS`** | Highest ligand efficiency in the entire screen (`TGFBR1 -5.63`, `LE 0.626`), zero structural alerts, approved topical keratolytic and oral agent. |
+| 8 | `Aminobenzoic acid` | `TGFBR1` | `-5.76` (`LE 0.576`) | **`PASS`** | High efficiency across `TGFBR1`/`TGFBR2` (`-5.34`, `LE 0.534`), strong dermal delivery, and historical antifibrotic skin use (`Potaba`); high pill burden/GI upset. |
 
-| Rank | Drug | Best Dock (`kcal/mol`) | LE | Tier | Safety | TxGNN (Z) | Target Axes | Other Strong/Notable Pockets |
-|---:|---|---|---:|:---:|---|---|---|---|
-| 1 | `Isotretinoin` | `RARA` `-10.07` | `0.458` | `strong` | `CAUTION` *(BBW/xerosis)* | `0.615` (`4.44`) | `FBN1/TGF-β` | `SMAD3` `-5.67` |
-| 2 | `Beraprost` | `TGFBR1` `-9.95` | `0.343` | `strong` | `CAUTION` *(non-US/t½)* | `0.264` (`3.68`) | `FBN1/TGF-β`, Lipid | `TGFBR2` `-8.57`, `CYP2C8` `-8.53` |
-| 3 | `Sulfasalazine` | `TGFBR1` `-9.07` | `0.324` | `strong` | `CAUTION` *(prodrug/SJS)* | `0.956` (`11.24`) | `FBN1/TGF-β`, Lipid | `TGFBR2` `-8.18`, `CHUK` `-7.80`, `PTGS2` `-7.13` |
-| 4 | `Riboflavin` | `ALDH3A2` `-7.83` | `0.290` | `strong` | **`PASS`** | `0.682` (`6.03`) | Lipid | `MAOA` `-6.45` |
-| 5 | `Sulfadiazine` | `TGFBR1` `-6.89` | `0.405` | `strong` | `CAUTION` *(SJS risk)* | `0.959` (`5.60`) | `FBN1/TGF-β` | `TGFBR2` `-6.75` |
-| 6 | `Acyclovir` | `PCK2` `-6.53` | `0.408` | `strong` | `CAUTION` *(renal neurotox)* | `0.498` (`3.03`) | `FBN1/TGF-β` | `SMAD3` `-4.53` |
-| 7 | `Benzoic acid` | `TGFBR2` `-5.86` | `0.651` | `strong` | **`PASS`** | `0.784` (`7.84`) | `FBN1/TGF-β` | `TGFBR1` `-5.63` (`LE 0.626`) |
-| 8 | `Aminobenzoic acid` | `TGFBR1` `-5.76` | `0.576` | `strong` | **`PASS`** | `0.807` (`5.18`) | `FBN1/TGF-β` | `TGFBR2` `-5.34` (`LE 0.534`) |
+*Top predicted contraindications: `Idoxuridine` (`0.880`), `Sodium phosphate P 32` (`0.793`), `Teceleukin` (`0.768`), `Methoxsalen` (`0.704`), and `Daptomycin` (`0.657`). Excluded at delivery triage (`FAIL`): `Norepinephrine` (IV-only acute vasopressor with extravasation necrosis) and `Etidronic acid` (bone-bound bisphosphonate with weak docking). Under rigid docking, the apo AlphaFold `ALOX12B` pocket (`AF-O75342`) also clashed sterically with bulky ligands (`Beraprost +1.81`, `Sulfasalazine +8.49 kcal/mol`).*
 
-*Dropped (`FAIL`): `Norepinephrine` (IV-only vasopressor / extravasation necrosis), `Etidronic acid` (bone-bound bisphosphonate / weak docking). Apo AlphaFold `ALOX12B` (`AF-O75342`) also clashed sterically with bulky ligands (`Beraprost +1.81`, `Sulfasalazine +8.49 kcal/mol`) under rigid docking.*
+## Conclusion
+Even without a single known Eleazar drug edge—and with zero `disease_disease` shortcuts—TxGNN-MLX paired with GraphMask, AutoDock Vina, and regulatory triage converges on a biologically coherent shortlist spanning both the metabolic/lipid and fibrotic halves of the disease:
+
+- **Safest core pairing (`PASS`)**: **Riboflavin** (directly targets `ALDH3A2` with active skin/nerve transport and minimal toxicity) paired with **Benzoic acid** or **Aminobenzoic acid** (tiny, efficient `TGFBR1`/`TGFBR2` binders with established dermal/antifibrotic use).
+- **Stronger antifibrotic options (`CAUTION`)**: **Beraprost** offers the strongest non-teratogenic `TGFBR1`/`TGFBR2` profile (though only regionally approved with a short half-life), while **Sulfasalazine** brings broad multi-target coverage and **Isotretinoin** leads raw binding affinity at the cost of a teratogenicity boxed warning and skin dryness.
+
+These rankings are computational hypotheses generated from a single-seed GNN and rigid-receptor docking—useful for prioritizing follow-up study, not clinical validation.
