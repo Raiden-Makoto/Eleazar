@@ -17,6 +17,7 @@
 - `explain_eleazar.py` — `net_score` re-ranking, GraphMask training (`--skip-train` to reload), and path extraction.
 - `prune_eleazar.py` — filters top-50 `net_score` / `off-label use` hits by contraindication, cross-disease promiscuity, and broad hub class.
 - `extract_mechanistic_paths.py` — extracts GraphMask-gated (`> 0.5`) 2–3 hop paths hitting Eleazar's `FBN1/TGF-β`, lipid-clearance, or myelin targets.
+- `docking/` — target-axis pocket manifest (`target_axes.py`), PubChem/RCSB/AlphaFold `PDBQT` prep (`fetch_structures.py`), and local AutoDock Vina sweep (`run_vina.py`).
 
 ## Quickstart
 ```bash
@@ -26,9 +27,12 @@ python train_eleazar.py
 python explain_eleazar.py   # add --skip-train to reuse saved GraphMask gates
 python prune_eleazar.py
 python extract_mechanistic_paths.py
+python -m docking.target_axes
+python -m docking.fetch_structures
+python -m docking.run_vina
 ```
 
-Outputs are written to `outputs/eleazar_zeroshot/` (and `outputs/eleazar_zeroshot/graphmask/`).
+Outputs are written to `outputs/eleazar_zeroshot/` (including `graphmask/` and `docking/`).
 
 ## Results
 Single-seed run (`seed=42`, Apple M3 Pro, `626.5s`, `7.37 GB` peak RAM under `12 GB` cap).
@@ -38,18 +42,20 @@ Single-seed run (`seed=42`, Apple M3 Pro, `626.5s`, `7.37 GB` peak RAM under `12
 - **GraphMask (`indication`)**: masked `93.4%` L1 / `95.2%` L2 edges at `0.867` test AUROC (vs. `0.914` unmasked); strongest retained paths route through `scleroderma` (`Benzoic acid` `0.989`, `Aminobenzoic acid` `0.988`) and `acute intermittent porphyria` (`Hemin` `0.983`).
 - **Sanity check**: held-out clinical `val_ind` mean AUROC `0.938` / R@25 `51.3%` (`176` diseases); cold-start `scleroderma` AUROC `0.997` (`Aminobenzoic acid` #2, `Bosentan` #3), `Sjögren-Larsson syndrome` surfaces lipid ERTs + spasticity/seizure drugs; no degree bias (`Spearman(score, deg_ind) = -0.12`, `0.00` top-15 overlap with unrelated diseases).
 
-### Validated Eleazar Candidates (10 / 90)
-Filtered `90` unique top-50 `net_score` / `off-label use` hits → `23` pruned core → **`10` mechanistically validated** (no `effect/phenotype` or `ALB` shortcuts; all gates `> 0.5` on `strict_3hop`, endpoints `> 0.5` on `endpoint_ppi`):
+### Ranked Eleazar Candidates — Mechanistic + 3D Docking (10 / 90)
+`90` top-50 union → `23` pruned core → `10` mechanistically validated → docked across `34` `(drug, target)` pairs (`17` verified receptors, AutoDock Vina `v1.2.7`, `exhaustiveness=32`, `5m03s`; **`9 strong`**, **`1 moderate`**; `LE = -affinity / heavy_atoms`):
 
-| Drug | Tier | Score | Z | Target Axes | Key Path |
-|---|---|---:|---:|---|---|
-| `Sulfasalazine` | `strict_3hop+ppi` | `0.956` | `11.24` | `FBN1/TGF-β`, Lipid | `TGFB1 → ulcerative colitis`; `SMAD3–RELA`, `ALOX12B–PTGS2` |
-| `Norepinephrine` | `strict_3hop+ppi` | `0.265` | `3.90` | `FBN1/TGF-β`, Lipid, Myelin | `TGFBR2 → pulmonary emphysema`; `ALDH3A2–ADRB2`, `PMP22–SLC18A1` |
-| `Beraprost` | `strict_3hop+ppi` | `0.264` | `3.68` | `FBN1/TGF-β`, Lipid | `TGFB1 → PAH`; `ALOX12B–CYP2C8` |
-| `Sulfadiazine` | `strict_3hop` | `0.959` | `5.60` | `FBN1/TGF-β` | `TGFB1 → ulcerative colitis` |
-| `Aminobenzoic acid` | `strict_3hop` | `0.807` | `5.18` | `FBN1/TGF-β` | `COL1A1 → Peyronie disease` |
-| `Benzoic acid` | `strict_3hop` | `0.784` | `7.84` | `FBN1/TGF-β` | `COL1A1 → Peyronie disease` |
-| `Riboflavin` | `endpoint_ppi` | `0.682` | `6.03` | Lipid | `ALDH3A2–MAOA` (`0.846`) |
-| `Etidronic acid` | `endpoint_ppi` | `0.665` | `8.49` | `FBN1/TGF-β` | `TGFBR2–PTPRS` (`0.951`) |
-| `Isotretinoin` | `endpoint_ppi` | `0.615` | `4.44` | `FBN1/TGF-β` | `SMAD3–RARA` (`0.738`) |
-| `Acyclovir` | `endpoint_ppi` | `0.498` | `3.03` | `FBN1/TGF-β` | `SMAD3–PCK2` (`0.912`) |
+| Rank | Drug | Best Dock (`kcal/mol`) | LE | Tier | TxGNN (Z) | Target Axes | Other Strong/Notable Pockets |
+|---:|---|---|---:|:---:|---|---|---|
+| 1 | `Isotretinoin` | `RARA` `-10.07` | `0.458` | `strong` | `0.615` (`4.44`) | `FBN1/TGF-β` | `SMAD3` `-5.67` |
+| 2 | `Beraprost` | `TGFBR1` `-9.95` | `0.343` | `strong` | `0.264` (`3.68`) | `FBN1/TGF-β`, Lipid | `TGFBR2` `-8.57`, `CYP2C8` `-8.53` |
+| 3 | `Sulfasalazine` | `TGFBR1` `-9.07` | `0.324` | `strong` | `0.956` (`11.24`) | `FBN1/TGF-β`, Lipid | `TGFBR2` `-8.18`, `CHUK` `-7.80`, `PTGS2` `-7.13` |
+| 4 | `Riboflavin` | `ALDH3A2` `-7.83` | `0.290` | `strong` | `0.682` (`6.03`) | Lipid | `MAOA` `-6.45` |
+| 5 | `Sulfadiazine` | `TGFBR1` `-6.89` | `0.405` | `strong` | `0.959` (`5.60`) | `FBN1/TGF-β` | `TGFBR2` `-6.75` |
+| 6 | `Norepinephrine` | `ADRB2` `-6.71` | `0.559` | `strong` | `0.265` (`3.90`) | `FBN1/TGF-β`, Lipid, Myelin | `ALDH3A2` `-6.21`, `MFN2` `-5.96`, `TGFBR1` `-5.89` |
+| 7 | `Acyclovir` | `PCK2` `-6.53` | `0.408` | `strong` | `0.498` (`3.03`) | `FBN1/TGF-β` | `SMAD3` `-4.53` |
+| 8 | `Benzoic acid` | `TGFBR2` `-5.86` | `0.651` | `strong` | `0.784` (`7.84`) | `FBN1/TGF-β` | `TGFBR1` `-5.63` (`LE 0.626`) |
+| 9 | `Aminobenzoic acid` | `TGFBR1` `-5.76` | `0.576` | `strong` | `0.807` (`5.18`) | `FBN1/TGF-β` | `TGFBR2` `-5.34` (`LE 0.534`) |
+| 10 | `Etidronic acid` | `PTPRS` `-4.58` | `0.417` | `moderate` | `0.665` (`8.49`) | `FBN1/TGF-β` | `TGFBR2` `-3.96` |
+
+*Note: apo AlphaFold `ALOX12B` (`AF-O75342`) sterically clashed with bulky ligands (`Beraprost +1.81`, `Sulfasalazine +8.49 kcal/mol`) under rigid docking.*
