@@ -18,6 +18,7 @@
 - `prune_eleazar.py` — filters top-50 `net_score` / `off-label use` hits by contraindication, cross-disease promiscuity, and broad hub class.
 - `extract_mechanistic_paths.py` — extracts GraphMask-gated (`> 0.5`) 2–3 hop paths hitting Eleazar's `FBN1/TGF-β`, lipid-clearance, or myelin targets.
 - `docking/` — target-axis pocket manifest (`target_axes.py`), PubChem/RCSB/AlphaFold `PDBQT` prep (`fetch_structures.py`), local AutoDock Vina sweep (`run_vina.py`), and ChEMBL/openFDA/RDKit safety & delivery triage (`triage_admet.py`).
+- `gene_editing/` — GRCh38/CDS variant verification (`fetch_variant_sequence.py`), CRISPR biophysics/epegRNA design (`crispr_scoring.py`), and live `hg38` GGGenome + Ensembl ABE vs. Prime Editing head-to-head (`head_to_head.py`).
 
 ## Quickstart
 ```bash
@@ -31,9 +32,11 @@ python -m docking.target_axes
 python -m docking.fetch_structures
 python -m docking.run_vina
 python -m docking.triage_admet
+python -m gene_editing.fetch_variant_sequence
+python -m gene_editing.head_to_head
 ```
 
-Outputs are written to `outputs/eleazar_zeroshot/` (including `graphmask/` and `docking/`).
+Outputs are written to `outputs/eleazar_zeroshot/` (including `graphmask/`, `docking/`, and `gene_editing/`).
 
 ## Results
 - **Model performance**: Trained in `10m27s` on an Apple M3 Pro (`7.4 GB` peak RAM under the `12 GB` cap, `seed=42`). It reached **`0.906` Macro AUROC** (`0.885` AUPRC) on the 5% validation split and **`0.813` Macro AUROC** (`0.802` AUPRC) on strict zero-shot diseases with no known drug edges.
@@ -56,10 +59,20 @@ Ordered by best AutoDock Vina binding affinity (`kcal/mol`; `LE = -affinity / he
 
 *Top predicted contraindications: `Idoxuridine` (`0.880`), `Sodium phosphate P 32` (`0.793`), `Teceleukin` (`0.768`), `Methoxsalen` (`0.704`), and `Daptomycin` (`0.657`). Excluded at delivery triage (`FAIL`): `Norepinephrine` (IV-only acute vasopressor with extravasation necrosis) and `Etidronic acid` (bone-bound bisphosphonate with weak docking). Under rigid docking, the apo AlphaFold `ALOX12B` pocket (`AF-O75342`) also clashed sterically with bulky ligands (`Beraprost +1.81`, `Sulfasalazine +8.49 kcal/mol`).*
 
+### Track 1: Gene Editing (Preliminary — Pending In-Silico Splice Check)
+- **Locked target**: `ALDH3A2` `NM_000382.3:c.943C>T` (`p.Pro315Ser`, `rs72547571`), GRCh38 `chr17:19663335` (`+` strand), **Exon 7/10** — just **`2 bp` from the 5' splice acceptor** (Ensembl + UCSC verified, `CCA → TCA`).
+- **ABE vs. Prime Editing head-to-head**: Canonical `SpCas9` **`PE2max + epegRNA`** decisively beat `SpRY-ABE8e` (**`55.4` vs. `18.5`** composite score). All four `SpRY-ABE8e` spacers hit the intronic poly-A/T flank, saturating GGGenome at `k = 3` with `20–111` active `≤ 2 mm` off-targets (`CFD 3.8–19.3`). By contrast, `PE2max` (`AACATCGGTAAGTACTGTTG`, `PAM = AGG`, nick `+4 nt`) had **`0`** `0–1 mm` hits, **`2`** intronic `2 mm` hits, **`1`** `3 mm` coding-exon overlap (`STXBP5`), **`MIT 86.5` / `CFD 46.9`**, and zero bystanders. The `+90 nt` `PE3` nicking guide was dropped after showing `6` coding-exon off-targets (`CFD 17.2`).
+
+| Mode | PBS / RTT | PBS `Tm` | Pred. Eff | `U6` Safe | 3' Extension (`RTT + PBS + linker + tevopreQ1`, 5'→3') | Status |
+|---|---|---:|---:|:---:|---|---|
+| **Pure WT** (`c.943T>C`) | `14 / 11 nt` (`CAGTACTTACCGAT` / `TTTAGCCCCAA`) | `37.4 °C` | `47.7` | Y | `TTTAGCCCCAACAGTACTTACCGATCTAGATCACGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA` | **Baseline** (zero splice risk) |
+| **Silent PAM** (`+ c.942C>A`, `p.Ala314=`, `AGG→GTG`) | `14 / 11 nt` (`CAGTACTTACCGAT` / `TTTAGCACCAA`) | `37.4 °C` | `56.9` | Y | `TTTAGCACCAACAGTACTTACCGATCTAGATCACGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA` | Pending splice-site check (`+2` exon edge) |
+
 ## Conclusion
 Even without a single known Eleazar drug edge—and with zero `disease_disease` shortcuts—TxGNN-MLX paired with GraphMask, AutoDock Vina, and regulatory triage converges on a biologically coherent shortlist spanning both the metabolic/lipid and fibrotic halves of the disease:
 
 - **Safest core pairing (`PASS`)**: **Riboflavin** (directly targets `ALDH3A2` with active skin/nerve transport and minimal toxicity) paired with **Benzoic acid** or **Aminobenzoic acid** (tiny, efficient `TGFBR1`/`TGFBR2` binders with established dermal/antifibrotic use).
 - **Stronger antifibrotic options (`CAUTION`)**: **Beraprost** offers the strongest non-teratogenic `TGFBR1`/`TGFBR2` profile (though only regionally approved with a short half-life), while **Sulfasalazine** brings broad multi-target coverage and **Isotretinoin** leads raw binding affinity at the cost of a teratogenicity boxed warning and skin dryness.
+- **Preliminary DNA-level candidate (Track 1)**: For `ALDH3A2 c.943C>T`, **`PE2max + epegRNA` (`Pure WT` baseline)** cleanly outperforms `SpRY-ABE8e` on `hg38` specificity without bystander or poly-A repeat liabilities, pending an in-silico splice-site check before evaluating the `Silent PAM` variant.
 
 These rankings are computational hypotheses generated from a single-seed GNN and rigid-receptor docking—useful for prioritizing follow-up study, not clinical validation.
