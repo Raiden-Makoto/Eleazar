@@ -226,7 +226,7 @@ def compute_mpo_reward(
         "aff_score": round(aff_score, 4),
         "le_score": round(le_score, 4),
         "qed_score": round(qed_score, 4),
-        "sa_score": round(sa_score, 4),
+        "sa_reward_score": round(sa_score, 4),
         "admet_score": round(admet_score, 4),
         "ligand_efficiency": round(le, 4),
     }
