@@ -121,6 +121,7 @@ def query_gggenome_offtargets(
     target_pos_1based: int,
     expect_on_target_at_pos: bool = True,
     cache_dir: Path | None = None,
+    use_fallback_k2_k3: bool = False,
 ) -> dict[str, Any]:
     """Query GGGenome hg38 genome-wide off-targets and compute MIT/CFD specificity."""
     spacer = spacer_20nt.upper()
@@ -135,14 +136,14 @@ def query_gggenome_offtargets(
             (spacer + "NRN", 3, "k3_nrn"),
             (spacer + "NNN", 3, "k3_nnn"),
         ]
-    elif expect_on_target_at_pos and spacer != "GCCTGTGAAAAATGTAGATG":
+    elif use_fallback_k2_k3:
         query_plan = [
+            (spacer + "NNN", 2, "k2_nnn"),
+            (spacer + "NGG", 3, "k3_ngg"),
             (spacer + "NNN", 3, "k3_nnn"),
         ]
     else:
         query_plan = [
-            (spacer + "NNN", 2, "k2_nnn"),
-            (spacer + "NGG", 3, "k3_ngg"),
             (spacer + "NNN", 3, "k3_nnn"),
         ]
 
@@ -682,6 +683,7 @@ def run_head_to_head(
             target_pos_1based=pe3_approx_pos,
             expect_on_target_at_pos=True,
             cache_dir=cache_dir,
+            use_fallback_k2_k3=True,
         )
         all_screens.append(pe3_screen)
 
