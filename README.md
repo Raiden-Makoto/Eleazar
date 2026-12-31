@@ -1,24 +1,43 @@
 # Eleazar
 
-**TxGNN-MLX** is a native Apple Silicon port of [TxGNN](https://github.com/mims-harvard/TxGNN) using **MLX** and **`mlx-graphs`** (no PyTorch or DGL). It ranks all `9,384` drugs in PrimeKG-Plus-RD for **Eleazar**—a fictional *Genshin Impact* disorder modeled here as a lipid-storage, fibrosis, and demyelinating peripheral neuropathy disease—and extracts GraphMask mechanistic paths.
+A native Apple Silicon computational therapeutic pipeline for **Eleazar**—combining **TxGNN-MLX** (a PyTorch/DGL-free port of [TxGNN](https://github.com/mims-harvard/TxGNN) built on **MLX** and **`mlx-graphs`**), **AutoDock Vina** 3D docking, regulatory/ADMET triage, and **CRISPR Prime Editing** design. It ranks all `9,384` drugs in PrimeKG-Plus-RD for repurposing and designs a single-guide DNA repair for a root-cause enzyme mutation.
+
+## About Eleazar
+In *Genshin Impact* (Sumeru), **Eleazar** is a chronic, progressive disorder marked by darkened, hardened, scaly patches of skin, stiffened joints, creeping numbness, severe fatigue, and eventual paralysis. To study it computationally with no known treatments, those symptoms are mapped onto three real-world biological axes:
+
+- **Lipid clearance & skin barrier** (*Sjögren-Larsson / lamellar ichthyosis*): defective fatty-aldehyde and barrier-lipid metabolism (`ALDH3A2`, `PHYH`, `PEX7`, `TGM1`, `ABCA12`, `ALOX12B`) driving dark hyperkeratotic scaling and dry, thickened skin.
+- **Cutaneous & connective-tissue fibrosis** (*systemic sclerosis / stiff-skin spectrum*): overactive TGF-β and collagen remodeling (`FBN1`, `TGFB1`, `TGFBR1`, `TGFBR2`, `SMAD3`, `CCN2`, `COL1A1`) driving skin hardening and loss of joint mobility.
+- **Demyelinating peripheral neuropathy** (*Charcot-Marie-Tooth spectrum*): peripheral myelin and mitochondrial axonal degeneration (`PMP22`, `MPZ`, `MFN2`) driving hypoesthesia, distal muscle weakness, fatigue, and paralysis.
 
 ## Data
 - **Graph**: [PrimeKG-Plus-RD](https://doi.org/10.5281/zenodo.20796545) (2025 rebuild + rare lipid/neuro edges) — `129,208` nodes, `3.65M` train / `192k` val forward edges, cached as `.safetensors` under `data/eleazar_95_5_seed42/`.
-- **Eleazar node (strict zero-shot)**: `16` `disease_protein` edges (`ALDH3A2`, `PHYH`, `PEX7`, `TGM1`, `ABCA12`, `ALOX12B`, `FBN1`, `TGFB1`, `TGFBR1`, `TGFBR2`, `SMAD3`, `CCN2`, `COL1A1`, `PMP22`, `MPZ`, `MFN2`), `14` `disease_phenotype_positive` edges, `0` drug edges, and `0` `disease_disease` edges.
+- **Eleazar node (strict zero-shot)**: `16` `disease_protein` edges spanning the three axes above, `14` `disease_phenotype_positive` edges, `0` drug edges, and `0` `disease_disease` edges.
 - **Split**: undirected pairs are canonicalized and deduplicated before a stratified 95/5 split, with reverse edges mirrored inside each split to prevent leakage.
 
 ## Structure
-- `TxGNN-MLX/dataset/` — Zenodo download, PrimeKG-Plus-RD `.safetensors` cache, and Eleazar node injection.
-- `TxGNN-MLX/layers/` — `HeteroRGCNLayer`, `AttentionHeteroRGCNLayer`, `DistMultPredictor`, and `HeteroRGCN`.
-- `TxGNN-MLX/model/` — `TxGNN` (pretrain, finetune, GraphMask, checkpointing, `12 GB` RAM cap) and `TxGNN_Eval`.
-- `TxGNN-MLX/utilities/` — embedding init, negative samplers, evaluators, graph builders, and `TrainLogger`.
-- `TxGNN-MLX/graph_mask_utils/` — MLX GraphMask modules (`HardConcrete`, `LagrangianOptimization`, `MILayerNorm`, etc.).
-- `train_eleazar.py` — end-to-end strict zero-shot training, validation, and drug ranking CLI.
-- `explain_eleazar.py` — `net_score` re-ranking, GraphMask training (`--skip-train` to reload), and path extraction.
-- `prune_eleazar.py` — filters top-50 `net_score` / `off-label use` hits by contraindication, cross-disease promiscuity, and broad hub class.
-- `extract_mechanistic_paths.py` — extracts GraphMask-gated (`> 0.5`) 2–3 hop paths hitting Eleazar's `FBN1/TGF-β`, lipid-clearance, or myelin targets.
-- `docking/` — target-axis pocket manifest (`target_axes.py`), PubChem/RCSB/AlphaFold `PDBQT` prep (`fetch_structures.py`), local AutoDock Vina sweep (`run_vina.py`), and ChEMBL/openFDA/RDKit safety & delivery triage (`triage_admet.py`).
-- `gene_editing/` — GRCh38/CDS variant verification (`fetch_variant_sequence.py`), CRISPR biophysics/epegRNA design (`crispr_scoring.py`), live `hg38` GGGenome + Ensembl ABE vs. Prime Editing head-to-head (`head_to_head.py`), and SpliceAI/Pangolin/MaxEntScan + `PE3` verification (`in_silico_splice_check.py`).
+```text
+Eleazar/
+|-- TxGNN-MLX/
+|   |-- dataset/
+|   |-- graph_mask_utils/
+|   |-- layers/
+|   |-- model/
+|   `-- utilities/
+|-- docking/
+|   |-- target_axes.py
+|   |-- fetch_structures.py
+|   |-- run_vina.py
+|   `-- triage_admet.py
+|-- gene_editing/
+|   |-- fetch_variant_sequence.py
+|   |-- crispr_scoring.py
+|   |-- head_to_head.py
+|   `-- in_silico_splice_check.py
+|-- train_eleazar.py
+|-- explain_eleazar.py
+|-- prune_eleazar.py
+`-- extract_mechanistic_paths.py
+```
 
 ## Quickstart
 ```bash
@@ -60,21 +79,24 @@ Ordered by best AutoDock Vina binding affinity (`kcal/mol`; `LE = -affinity / he
 
 *Top predicted contraindications: `Idoxuridine` (`0.880`), `Sodium phosphate P 32` (`0.793`), `Teceleukin` (`0.768`), `Methoxsalen` (`0.704`), and `Daptomycin` (`0.657`). Excluded at delivery triage (`FAIL`): `Norepinephrine` (IV-only acute vasopressor with extravasation necrosis) and `Etidronic acid` (bone-bound bisphosphonate with weak docking). Under rigid docking, the apo AlphaFold `ALOX12B` pocket (`AF-O75342`) also clashed sterically with bulky ligands (`Beraprost +1.81`, `Sulfasalazine +8.49 kcal/mol`).*
 
-### Track 1: Gene Editing (`ALDH3A2 c.943C>T` — Verified In-Silico)
-- **Locked target**: `ALDH3A2` `NM_000382.3:c.943C>T` (`p.Pro315Ser`, `rs72547571`), GRCh38 `chr17:19663335` (`+` strand), **Exon 7/10** — just **`2 bp` from the 5' splice acceptor** (Ensembl + UCSC verified, `CCA → TCA`).
-- **ABE vs. Prime Editing head-to-head**: Canonical `SpCas9` **`PE2max + epegRNA`** decisively beat `SpRY-ABE8e` (**`55.4` vs. `18.5`** composite score). All four `SpRY-ABE8e` spacers hit the intronic poly-A/T flank, saturating GGGenome at `k = 3` with `20–111` active `≤ 2 mm` off-targets (`CFD 3.8–19.3`). By contrast, `PE2max` (`AACATCGGTAAGTACTGTTG`, `PAM = AGG`, nick `+4 nt`) had **`0`** `0–1 mm` hits, **`2`** intronic `2 mm` hits, **`1`** `3 mm` coding-exon overlap (`STXBP5`), **`MIT 86.5` / `CFD 46.9`**, and zero bystanders. Both `PE3` nicking candidates were rejected (`+90 nt`: `CFD 17.2`, `6` coding-exon hits; `-98 nt`: `CFD 1.8`, `9` coding-exon hits), locking **`PE2max` (single `epegRNA`)**.
-- **In-silico splice safety (`SpliceAI` / `Pangolin` / `MaxEntScan`)**: The synonymous PAM-disrupting edit **`c.942C>A` (`p.Ala314=`, `AGG → GTG`, CFD `0.039`)** passed all three predictors cleanly (**`SpliceAI max Δ = 0.005`**, **`Pangolin max |Δ| = 0.008`**, **`MaxEntScan 8.78 → 9.02, +0.24`**, no cryptic `AG`). Pathogenic control `c.943C>T` also scored near-zero (`SpliceAI 0.050`, `Pangolin 0.019`, `MaxEntScan -0.29`), confirming pure missense pathology. (`c.942C>G` returned `CAUTION` at `MaxEntScan +1.06`; `c.942C>T` passed but retains `NAG` CFD `0.259`.)
+### Gene Editing (`ALDH3A2 c.943C>T`)
+As a complement to small-molecule repurposing, the gene-editing pipeline designs a one-time DNA edit to fix **`ALDH3A2 c.943C>T` (`p.Pro315Ser`)**—a single-letter typo in the Sjögren-Larsson enzyme responsible for clearing toxic fatty aldehydes in skin and nerves. Because the typo sits just `2` letters inside Exon 7 next to a repetitive, T-rich intron boundary, choosing the right editor mattered more than usual:
 
-| Mode | PBS / RTT | PBS `Tm` | Pred. Eff | `U6` Safe | 3' Extension (`RTT + PBS + linker + tevopreQ1`, 5'→3') | Role |
-|---|---|---:|---:|:---:|---|---|
-| **Silent PAM** (`c.943T>C` + `c.942C>A`, `AGG→GTG`) | `14 / 11 nt` (`CAGTACTTACCGAT` / `TTTAGCACCAA`) | `37.4 °C` | **`56.9`** | Y | `TTTAGCACCAACAGTACTTACCGATCTAGATCACGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA` | **Locked primary** (splice `PASS`) |
-| **Pure WT** (`c.943T>C` only) | `14 / 11 nt` (`CAGTACTTACCGAT` / `TTTAGCCCCAA`) | `37.4 °C` | `47.7` | Y | `TTTAGCCCCAACAGTACTTACCGATCTAGATCACGCGGTTCTATCTAGTTACGCGTTAAACCAACTAGAA` | Zero-extra-edit backup |
+- **Why Prime Editing (`PE2max`) beat Base Editing (`SpRY-ABE8e`)** (`55.4` vs. `18.5`): Base Editing had to reach into that repetitive DNA flank using a relaxed Cas9 variant (`SpRY`), causing its guides to match `20–111` unintended sites across the human genome (including coding genes like `WDFY3`) and saturating the genome search. Prime Editing uses a stricter, standard Cas9 enzyme aimed at unique coding DNA—yielding `0` close off-target matches (`0–1` mismatches), only `2` non-coding `2`-mismatch sites, and `1` distant `3`-mismatch coding overlap (`STXBP5`), with zero unintended neighboring edits. Both helper nicking guides (`PE3`) were dropped after hitting `6–9` other coding genes, keeping the design to a simpler single-guide **`PE2max`** system.
+- **Why the extra silent edit passed safety checks**: Adding one silent letter change (`c.942C>A`) next to the repair keeps the exact same protein (`Ala314`) but hides the CRISPR landing site once the fix is written—stopping the editor from repeatedly re-cutting repaired DNA and lifting predicted efficiency from `47.7` to `56.9`. Because it sits `2` letters from an RNA splice boundary, three independent splice predictors (**SpliceAI `0.005`**, **Pangolin `0.008`**, **MaxEntScan `+0.24`**) checked whether it disrupts exon stitching; all three predicted virtually zero splicing risk.
+
+| Design | What It Edits | Pred. Eff | Splice Risk | Role |
+|---|---|---:|:---:|---|
+| **Locked (`Silent PAM`)** | Fixes `c.943T>C` + silent `c.942C>A` to prevent re-cutting | **`56.9`** | Minimal (`PASS`) | Primary `PE2max` `epegRNA` |
+| **Backup (`Pure WT`)** | Fixes `c.943T>C` only (no extra letter changed) | `47.7` | None | Conservative fallback |
+
+*Full GRCh38 verification, genome-wide off-target tables, splice scores, and ready-to-order `epegRNA` sequences are saved in `outputs/eleazar_zeroshot/gene_editing/` (`in_silico_splice_check.json`).*
 
 ## Conclusion
 Even without a single known Eleazar drug edge—and with zero `disease_disease` shortcuts—TxGNN-MLX paired with GraphMask, AutoDock Vina, and regulatory triage converges on a biologically coherent shortlist spanning both the metabolic/lipid and fibrotic halves of the disease:
 
 - **Safest core pairing (`PASS`)**: **Riboflavin** (directly targets `ALDH3A2` with active skin/nerve transport and minimal toxicity) paired with **Benzoic acid** or **Aminobenzoic acid** (tiny, efficient `TGFBR1`/`TGFBR2` binders with established dermal/antifibrotic use).
 - **Stronger antifibrotic options (`CAUTION`)**: **Beraprost** offers the strongest non-teratogenic `TGFBR1`/`TGFBR2` profile (though only regionally approved with a short half-life), while **Sulfasalazine** brings broad multi-target coverage and **Isotretinoin** leads raw binding affinity at the cost of a teratogenicity boxed warning and skin dryness.
-- **Locked DNA-level candidate (Track 1)**: For `ALDH3A2 c.943C>T`, **`PE2max + epegRNA` (`Silent PAM c.942C>A`, `AGG → GTG`)** is locked over both `SpRY-ABE8e` and `PE3`—cleanly passing `SpliceAI` (`0.005`), `Pangolin` (`0.008`), and `MaxEntScan` (`+0.24`) while preserving `Pure WT` as a zero-extra-edit backup.
+- **Best DNA-repair design**: A single-guide **`PE2max` prime editor** carrying a splice-safe silent edit (`c.942C>A`) is the cleanest way to permanently fix `ALDH3A2 c.943C>T`—avoiding the genome-wide off-target risk of Base Editing and the extra coding hits of `PE3` helper guides, with a pure single-letter repair kept as backup.
 
-These rankings are computational hypotheses generated from a single-seed GNN and rigid-receptor docking—useful for prioritizing follow-up study, not clinical validation.
+These rankings and editing designs are computational hypotheses generated from a single-seed GNN, rigid-receptor docking, and in-silico CRISPR/splicing predictors—useful for prioritizing follow-up experiments, not clinical validation.
