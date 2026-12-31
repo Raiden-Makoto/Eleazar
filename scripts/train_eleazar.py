@@ -10,7 +10,7 @@ import numpy as np  # type: ignore
 from mlx_graphs.data import HeteroGraphData  # type: ignore
 from rich.table import Table  # type: ignore
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "TxGNN-MLX"))
 
 from dataset.DataLoader import DataLoader  # noqa: E402

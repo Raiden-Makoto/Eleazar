@@ -23,30 +23,31 @@ Eleazar/
 |   |-- layers/
 |   |-- model/
 |   `-- utilities/
+|-- scripts/
+|   |-- train_eleazar.py
+|   |-- explain_eleazar.py
+|   |-- prune_eleazar.py
+|   `-- extract_mechanistic_paths.py
 |-- docking/
 |   |-- target_axes.py
 |   |-- fetch_structures.py
 |   |-- run_vina.py
 |   `-- triage_admet.py
-|-- gene_editing/
-|   |-- fetch_variant_sequence.py
-|   |-- crispr_scoring.py
-|   |-- head_to_head.py
-|   `-- in_silico_splice_check.py
-|-- train_eleazar.py
-|-- explain_eleazar.py
-|-- prune_eleazar.py
-`-- extract_mechanistic_paths.py
+`-- gene_editing/
+    |-- fetch_variant_sequence.py
+    |-- crispr_scoring.py
+    |-- head_to_head.py
+    `-- in_silico_splice_check.py
 ```
 
 ## Quickstart
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt rich
-python train_eleazar.py
-python explain_eleazar.py   # add --skip-train to reuse saved GraphMask gates
-python prune_eleazar.py
-python extract_mechanistic_paths.py
+python scripts/train_eleazar.py
+python scripts/explain_eleazar.py   # add --skip-train to reuse saved GraphMask gates
+python scripts/prune_eleazar.py
+python scripts/extract_mechanistic_paths.py
 python -m docking.target_axes
 python -m docking.fetch_structures
 python -m docking.run_vina
